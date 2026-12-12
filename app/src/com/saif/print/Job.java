@@ -15,6 +15,7 @@ import com.saif.print.core.DriverlessRaster;
 import com.saif.print.core.Encoders;
 import com.saif.print.core.Ipp;
 import com.saif.print.core.Raster;
+import com.saif.print.core.Select;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -27,6 +28,9 @@ public final class Job {
     public static final class Options {
         public int copies = 1, rotate = 0;
         public boolean gray, duplex, fill, dither = true, letter, cut = true;
+        public int perSheet = 1, parity, quality;
+        public boolean reverse, numbers;
+        public String watermark = "", media = "";
         public final List<Integer> pages = new ArrayList<>();
     }
 
@@ -81,7 +85,9 @@ public final class Job {
     }
 
     private int[] paper(int dpi) {
-        float w = o.letter ? 215.9f : 210, h = o.letter ? 279.4f : 297;
+        float[] chosen = Select.size(o.media);
+        float w = chosen != null ? chosen[0] : o.letter ? 215.9f : 210;
+        float h = chosen != null ? chosen[1] : o.letter ? 279.4f : 297;
         return new int[] {Math.round(w / 25.4f * dpi), Math.round(h / 25.4f * dpi)};
     }
 
@@ -174,7 +180,8 @@ public final class Job {
     private void ipp() throws IOException {
         Ipp.Response cap = capabilities();
         String formats = "document-format-supported";
-        boolean plainPdf = pages.pdf != null && o.pages.size() == pages.count() && o.rotate == 0 && !o.fill && !o.gray;
+        boolean plainPdf = pages.pdf != null && o.pages.size() == pages.count() && o.rotate == 0 && !o.fill && !o.gray
+                && !o.reverse && o.media.isEmpty();
         if (cap.supports(formats, "application/pdf")) {
             byte[] data;
             if (plainPdf) {
@@ -249,6 +256,7 @@ public final class Job {
     }
 
     private String media() {
+        if (!o.media.isEmpty()) return o.media;
         return o.letter ? "na_letter_8.5x11in" : "iso_a4_210x297mm";
     }
 
@@ -271,6 +279,8 @@ public final class Job {
             if (o.gray && cap.supports("print-color-mode-supported", "monochrome"))
                 r.string(0x44, "print-color-mode", "monochrome");
             if (cap.supports("media-supported", media())) r.string(0x44, "media", media());
+            if (o.quality > 0 && cap.supports("print-quality-supported", String.valueOf(o.quality)))
+                r.integer(0x23, "print-quality", o.quality);
             Ipp.Response answer = Ipp.send(url, r.finish(), data);
             if (!answer.ok())
                 throw new IOException("رفضت الطابعة المهمة (IPP " + Integer.toHexString(answer.status) + ") "

@@ -30,6 +30,18 @@ interface Actions {
     fun settings()
     fun print(system: Boolean)
     fun rotate()
+    fun refresh()
+    fun savePdf()
+    fun printerStatus()
+    fun printQueue()
+    fun identify()
+    fun scan()
+    fun findOnNetwork()
+    fun savedPrinters()
+    fun printerPage()
+    fun testPage()
+    fun paperOptions()
+    fun quick()
 }
 
 class Field(val label: String, value: String, val kind: Int, val min: Int, val max: Int) {
@@ -50,7 +62,13 @@ class Choice(label: String, val primary: Boolean, val keepOpen: Boolean, val onC
     var label by mutableStateOf(label)
 }
 
-class Sheet(val title: String, val fields: List<Field>, val choices: List<Choice>)
+/** A level out of a hundred, such as what is left of an ink; -1 where unknown. */
+class Bar(val label: String, val level: Int, val color: Int)
+
+class Sheet(
+    val title: String, val fields: List<Field>, val choices: List<Choice>,
+    val lines: List<String>, val bars: List<Bar>
+)
 
 /** The look of the glass, set on the fourth tab and kept. */
 class Look(context: Context) {
@@ -97,8 +115,18 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     var cut by mutableStateOf(options.cut)
 
     fun show(title: String, fields: List<Field>, choices: List<Choice>) {
-        sheets.add(Sheet(title, fields, choices))
+        sheets.add(Sheet(title, fields, choices, emptyList(), emptyList()))
     }
+
+    fun show(title: String, fields: List<Field>, choices: List<Choice>, lines: List<String>, bars: List<Bar>) {
+        sheets.add(Sheet(title, fields, choices, lines, bars))
+    }
+
+    var perSheet by mutableIntStateOf(options.perSheet)
+    var parity by mutableIntStateOf(options.parity)
+    var reverse by mutableStateOf(options.reverse)
+    var numbers by mutableStateOf(options.numbers)
+    var watermark by mutableStateOf(options.watermark)
 
     fun press(sheet: Sheet, choice: Choice) {
         if (!choice.keepOpen) sheets.remove(sheet)

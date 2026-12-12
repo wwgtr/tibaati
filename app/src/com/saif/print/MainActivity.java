@@ -30,10 +30,14 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.EdgeToEdge;
 import androidx.compose.ui.platform.ComposeView;
 
+import com.saif.print.core.Escl;
 import com.saif.print.core.Office;
+import com.saif.print.core.Select;
+import com.saif.print.core.Wifi;
 import com.saif.print.core.Presets;
 import com.saif.print.ui.Actions;
 import com.saif.print.ui.AppUiKt;
+import com.saif.print.ui.Bar;
 import com.saif.print.ui.Choice;
 import com.saif.print.ui.Field;
 import com.saif.print.ui.UiModel;
@@ -53,7 +57,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends ComponentActivity implements Actions {
-    private static final int PICK = 1;
+    private static final int PICK = 1, SAVE = 3;
     private static final String USB_PERMISSION = "com.saif.print.USB";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -66,7 +70,9 @@ public final class MainActivity extends ComponentActivity implements Actions {
     private UiModel ui;
     private Printer printer;
     private Pages pages;
-    private int generation;
+    private int generation, drawing;
+    private final ExecutorService net = Executors.newCachedThreadPool();
+    private final Runnable redraw = this::showPreview;
 
     private final BroadcastReceiver usbAnswer = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -120,6 +126,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
     protected void onDestroy() {
         unregisterReceiver(usbAnswer);
         worker.shutdown();
+        net.shutdownNow();
+        main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -148,7 +156,9 @@ public final class MainActivity extends ComponentActivity implements Actions {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK && result == RESULT_OK && data != null && data.getData() != null) open(data.getData());
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == PICK) open(data.getData());
+        if (request == SAVE) writePdfTo(data.getData());
     }
 
     private void open(Uri uri) {
@@ -327,16 +337,42 @@ public final class MainActivity extends ComponentActivity implements Actions {
         });
     }
 
+    /** The pages to print as they are chosen and laid out now, or null if the range is unreadable. */
+    private Pages prepare(List<Integer> into) {
+        List<Integer> chosen = Select.pages(ui.getRange(), pages.count(), options.parity, options.reverse);
+        into.clear();
+        if (chosen.isEmpty()) return null;
+        int perSheet = printer.thermal() || printer.label() ? 1 : options.perSheet;
+        if (perSheet == 1 && options.watermark.isEmpty() && !options.numbers) {
+            into.addAll(chosen);
+            return pages;
+        }
+        Pages laid = Layout.compose(pages, chosen, perSheet, options.watermark, options.numbers);
+        for (int i = 0; i < laid.count(); i++) into.add(i);
+        return laid;
+    }
+
+    @Override
+    public void refresh() {
+        main.removeCallbacks(redraw);
+        main.postDelayed(redraw, 400);
+    }
+
     private void showPreview() {
         if (pages == null) return;
         ui.getPages().clear();
-        ui.setStatus("عدد الصفحات: " + pages.count());
-        final Pages shown = pages;
-        final int turn = options.rotate;
+        final List<Integer> sheets = new ArrayList<>();
+        final Pages shown = prepare(sheets);
+        if (shown == null) {
+            ui.setStatus("أرقام الصفحات غير صحيحة");
+            return;
+        }
+        ui.setStatus("الصفحات: " + pages.count() + " · الأوراق المطبوعة: " + sheets.size());
+        final int turn = options.rotate, mine = ++drawing;
         worker.execute(() -> {
-            for (int i = 0; i < Math.min(shown.count(), 10); i++) {
+            for (int i = 0; i < Math.min(sheets.size(), 10); i++) {
                 try {
-                    Bitmap b = shown.page(i, 700);
+                    Bitmap b = shown.page(sheets.get(i), 700);
                     if (turn != 0) {
                         android.graphics.Matrix m = new android.graphics.Matrix();
                         m.postRotate(turn);
@@ -344,7 +380,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
                     }
                     Bitmap picture = b;
                     main.post(() -> {
-                        if (shown == pages && turn == options.rotate) ui.getPages().add(picture);
+                        if (mine == drawing) ui.getPages().add(picture);
                     });
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     fail(e);
@@ -367,26 +403,12 @@ public final class MainActivity extends ComponentActivity implements Actions {
             return;
         }
         if (ui.getBusy()) return;
-        options.pages.clear();
-        try {
-            String r = rangeText(ui.getRange().trim());
-            if (r.isEmpty()) {
-                for (int i = 0; i < pages.count(); i++) options.pages.add(i);
-            } else {
-                for (String part : r.split(",")) {
-                    String[] ends = part.trim().split("-");
-                    int from = Integer.parseInt(ends[0].trim()), to = Integer.parseInt(ends[ends.length - 1].trim());
-                    for (int i = Math.max(1, from); i <= Math.min(to, pages.count()); i++) options.pages.add(i - 1);
-                }
-            }
-        } catch (RuntimeException e) {
-            options.pages.clear();
-        }
-        if (options.pages.isEmpty()) {
+        final Pages ready = prepare(options.pages);
+        if (ready == null) {
             say("أرقام الصفحات غير صحيحة");
             return;
         }
-        final Job job = new Job(this, printer, pages, options);
+        final Job job = new Job(this, printer, ready, options);
         if (system) {
             SystemPrint.print(this, job, options.pages.size(), () -> { });
             return;
@@ -407,15 +429,33 @@ public final class MainActivity extends ComponentActivity implements Actions {
         });
     }
 
-    /** "١-٣، ٥" as "1-3,5". */
-    private static String rangeText(String s) {
-        StringBuilder b = new StringBuilder();
-        for (char c : s.toCharArray()) {
-            if (c >= '٠' && c <= '٩') b.append((char) ('0' + c - '٠'));
-            else if (c == '،') b.append(',');
-            else if (c != ' ') b.append(c);
+    @Override
+    public void savePdf() {
+        if (pages == null) {
+            say("اختر محتوى أولاً");
+            return;
         }
-        return b.toString();
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "طباعتي.pdf"), SAVE);
+    }
+
+    private void writePdfTo(Uri uri) {
+        if (pages == null) return;
+        final Pages ready = prepare(options.pages);
+        if (ready == null) {
+            say("أرقام الصفحات غير صحيحة");
+            return;
+        }
+        final Job job = new Job(this, printer, ready, options);
+        worker.execute(() -> {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("تعذر الحفظ");
+                job.writePdf(out);
+                main.post(() -> say("حُفظ ملف PDF"));
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                fail(e);
+            }
+        });
     }
 
     private void setBusy(boolean b) {
@@ -434,6 +474,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
     private void use(Printer p) {
         printer = p;
         p.save(this);
+        if (p.chosen()) p.keep(this, true);
         showPrinter();
     }
 
@@ -655,6 +696,259 @@ public final class MainActivity extends ComponentActivity implements Actions {
         ui.show("إعدادات الطابعة", java.util.Arrays.asList(w, h, gap), java.util.Arrays.asList(presets, kind[0], width[0], save));
     }
 
+    // ---- Wi-Fi tools ----
+
+    private interface Work<T> {
+        T run() throws Exception;
+    }
+
+    /** Asks the network away from the screen, and brings the answer back to it. */
+    private <T> void ask(String waiting, Work<T> work, java.util.function.Consumer<T> then) {
+        say(waiting);
+        net.execute(() -> {
+            try {
+                T answer = work.run();
+                main.post(() -> {
+                    if (!isDestroyed()) then.accept(answer);
+                });
+            } catch (Exception e) {
+                String why = e instanceof java.net.SocketTimeoutException || e instanceof java.net.ConnectException
+                        ? "الطابعة لا تستجيب. تأكد أنها على نفس شبكة Wi-Fi" : String.valueOf(e.getMessage());
+                main.post(() -> say(why));
+            }
+        });
+    }
+
+    private boolean onWifi() {
+        if (printer.chosen() && printer.connection.equals(Printer.WIFI)) return true;
+        say("اختر طابعة Wi-Fi أولاً");
+        return false;
+    }
+
+    private Wifi.Printer connect(Printer p) throws IOException {
+        return Wifi.connect(p.host(), p.language.equals("IPP") ? p.port : 631, p.path);
+    }
+
+    private static Choice close(String label) {
+        return new Choice(label, true, false, () -> { });
+    }
+
+    @Override
+    public void printerStatus() {
+        if (!onWifi()) return;
+        final Printer p = printer;
+        ask("جارٍ سؤال الطابعة…", () -> connect(p), a -> {
+            List<String> lines = new ArrayList<>();
+            String model = a.first("printer-make-and-model");
+            if (!model.isEmpty()) lines.add(model);
+            lines.add("الحالة: " + a.state());
+            for (String problem : a.problems()) lines.add("⚠ " + problem);
+            if (!a.first("printer-location").isEmpty()) lines.add("المكان: " + a.first("printer-location"));
+            if (!a.first("pages-per-minute").isEmpty()) lines.add("السرعة: " + a.first("pages-per-minute") + " صفحة بالدقيقة");
+            List<Bar> bars = new ArrayList<>();
+            for (Wifi.Supply s : a.supplies()) bars.add(new Bar(s.name, s.level, s.color));
+            if (bars.isEmpty()) lines.add("الطابعة لا ترسل مستوى الحبر");
+            ui.show("حالة الطابعة والحبر", Collections.emptyList(),
+                    java.util.Arrays.asList(new Choice("تحديث", false, false, this::printerStatus), close("إغلاق")),
+                    lines, bars);
+        });
+    }
+
+    @Override
+    public void printQueue() {
+        if (!onWifi()) return;
+        final Printer p = printer;
+        ask("جارٍ قراءة طابور المهام…", () -> {
+            Wifi.Printer a = connect(p);
+            return new android.util.Pair<>(a, a.jobs());
+        }, found -> {
+            List<Choice> choices = new ArrayList<>();
+            for (Wifi.Job j : found.second) {
+                choices.add(new Choice("إلغاء: " + (j.name.isEmpty() ? "مهمة " + j.id : j.name) + " (" + j.state + ")",
+                        false, false, () -> ask("جارٍ الإلغاء…", () -> {
+                            found.first.cancel(j.id);
+                            return true;
+                        }, done -> say("أُلغيت المهمة"))));
+            }
+            choices.add(close("إغلاق"));
+            ui.show("طابور المهام", Collections.emptyList(), choices,
+                    Collections.singletonList(found.second.isEmpty() ? "لا توجد مهام منتظرة" : "اضغط مهمة لإلغائها"),
+                    Collections.emptyList());
+        });
+    }
+
+    @Override
+    public void identify() {
+        if (!onWifi()) return;
+        final Printer p = printer;
+        ask("جارٍ إرسال التنبيه…", () -> {
+            connect(p).identify();
+            return true;
+        }, done -> say("ستومض الطابعة أو تصدر صوتاً"));
+    }
+
+    @Override
+    public void scan() {
+        if (!onWifi()) return;
+        final boolean[] feeder = {false};
+        Choice[] from = new Choice[1];
+        from[0] = new Choice("المصدر: الزجاج", false, true, () -> {
+            feeder[0] = !feeder[0];
+            from[0].setLabel("المصدر: " + (feeder[0] ? "ملقم المستندات" : "الزجاج"));
+        });
+        ui.show("مسح ضوئي ونسخ", Collections.emptyList(), java.util.Arrays.asList(from[0],
+                new Choice("ملون 300", true, false, () -> scanNow(true, 300, feeder[0])),
+                new Choice("رمادي 300", false, false, () -> scanNow(false, 300, feeder[0])),
+                new Choice("سريع 150", false, false, () -> scanNow(true, 150, feeder[0]))),
+                Collections.singletonList("بعد المسح تظهر الصورة في المعاينة: اطبعها لتنسخها، أو احفظها PDF"),
+                Collections.emptyList());
+    }
+
+    private void scanNow(boolean color, int dpi, boolean feeder) {
+        final Printer p = printer;
+        final int mine = ++generation;
+        ask("جارٍ المسح، لا تفتح غطاء الطابعة…", () -> {
+            String base = Escl.find(p.host(), new int[] {80, 8080, p.port});
+            List<File> files = new ArrayList<>();
+            for (byte[] page : Escl.scan(base, color, dpi, feeder)) {
+                File f = File.createTempFile("scan", ".jpg", getCacheDir());
+                try (OutputStream out = new FileOutputStream(f)) {
+                    out.write(page);
+                }
+                files.add(f);
+            }
+            return files;
+        }, files -> ready(Pages.images(files), mine));
+    }
+
+    @Override
+    public void findOnNetwork() {
+        ask("جارٍ فحص كل أجهزة الشبكة…", () -> {
+            String own = Wifi.localAddress();
+            if (own == null) throw new IOException("الهاتف غير متصل بشبكة Wi-Fi");
+            List<Printer> out = new ArrayList<>();
+            for (Wifi.Found f : Wifi.probe(Wifi.neighbours(own), new int[] {631, 9100}, 500)) {
+                Printer p = new Printer();
+                p.connection = Printer.WIFI;
+                p.address = f.host;
+                p.name = f.host;
+                p.port = f.port;
+                p.language = f.port == 631 ? "IPP" : "PCL";
+                if (f.port == 631) {
+                    try {
+                        Wifi.Printer a = connect(p);
+                        if (!a.first("printer-make-and-model").isEmpty()) p.name = a.first("printer-make-and-model");
+                    } catch (IOException unnamed) {
+                        // Keeps its address as its name.
+                    }
+                }
+                out.add(p);
+            }
+            return out;
+        }, found -> {
+            if (found.isEmpty()) {
+                say("لم أجد طابعة على المنفذين 631 و9100");
+                return;
+            }
+            List<String> names = new ArrayList<>();
+            for (Printer p : found) names.add(p.name + "\n" + p.address + ":" + p.port);
+            choose("وُجدت في الشبكة", names, i -> use(found.get(i)));
+        });
+    }
+
+    @Override
+    public void savedPrinters() {
+        List<Choice> choices = new ArrayList<>();
+        for (Printer p : Printer.saved(this)) {
+            choices.add(new Choice(p.name + " · " + p.language, false, false, () -> use(p)));
+        }
+        if (printer.chosen()) {
+            choices.add(new Choice("حذف الطابعة الحالية من القائمة", false, false, () -> {
+                printer.keep(this, false);
+                printer = new Printer();
+                printer.save(this);
+                showPrinter();
+            }));
+        }
+        ui.show("طابعاتي المحفوظة", Collections.emptyList(), choices,
+                Collections.singletonList(choices.isEmpty() ? "لا توجد طابعات بعد" : "اضغط طابعة لاختيارها"),
+                Collections.emptyList());
+    }
+
+    @Override
+    public void printerPage() {
+        if (!onWifi()) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("http://" + printer.host() + "/")));
+        } catch (android.content.ActivityNotFoundException e) {
+            say("لا يوجد متصفح");
+        }
+    }
+
+    @Override
+    public void testPage() {
+        StringBuilder b = new StringBuilder("<!DOCTYPE html><meta charset=\"utf-8\"><body dir=\"rtl\" style=\"margin:14px;"
+                + "font:16px sans-serif;-webkit-print-color-adjust:exact\"><h2>صفحة اختبار · طباعتي</h2><p>");
+        Office.escape(printer.chosen() ? printer.name + " · " + printer.language : "بدون طابعة", b);
+        b.append("</p>");
+        for (String color : new String[] {"#00ffff", "#ff00ff", "#ffff00", "#000", "#f00", "#0c0", "#00f"}) {
+            b.append("<div style=\"height:22px;margin:4px 0;background:").append(color).append("\"></div>");
+        }
+        b.append("<div style=\"height:30px;background:linear-gradient(to left,#000,#fff)\"></div>");
+        for (int size : new int[] {8, 11, 14, 20}) {
+            b.append("<p style=\"font-size:").append(size).append("px;margin:4px 0\">أبجد هوز حطي كلمن · ABC abc 0123456789</p>");
+        }
+        html(b.toString(), null);
+    }
+
+    @Override
+    public void paperOptions() {
+        if (printer.chosen() && printer.connection.equals(Printer.WIFI) && printer.language.equals("IPP")) {
+            final Printer p = printer;
+            ask("جارٍ قراءة مقاسات الطابعة…", () -> connect(p).about.all("media-supported"), this::showPaper);
+        } else {
+            showPaper(Collections.emptyList());
+        }
+    }
+
+    private void showPaper(List<String> supported) {
+        List<String> media = new ArrayList<>();
+        for (String m : supported) if (!m.startsWith("custom_") && Select.size(m) != null) media.add(m);
+        if (media.isEmpty()) {
+            Collections.addAll(media, "iso_a4_210x297mm", "iso_a5_148x210mm", "iso_a6_105x148mm",
+                    "na_letter_8.5x11in", "na_legal_8.5x14in", "na_index-4x6_4x6in");
+        }
+        List<Choice> choices = new ArrayList<>();
+        Choice[] quality = new Choice[1];
+        String[] words = {"تلقائية", "مسودة", "عادية", "عالية"};
+        quality[0] = new Choice("الجودة: " + words[options.quality == 0 ? 0 : options.quality - 2], false, true, () -> {
+            options.quality = options.quality == 0 ? 3 : options.quality == 5 ? 0 : options.quality + 1;
+            quality[0].setLabel("الجودة: " + words[options.quality == 0 ? 0 : options.quality - 2]);
+        });
+        choices.add(quality[0]);
+        for (String m : media) {
+            float[] mm = Select.size(m);
+            String name = m.split("_").length > 2 ? m.split("_")[1].toUpperCase() : m;
+            choices.add(new Choice((m.equals(options.media) ? "✓ " : "") + name + " · " + Math.round(mm[0]) + "×"
+                    + Math.round(mm[1]) + " مم", false, false, () -> {
+                options.media = m;
+                refresh();
+            }));
+        }
+        ui.show("المقاس والجودة", Collections.emptyList(), choices,
+                Collections.singletonList("الجودة لطابعات IPP فقط"), Collections.emptyList());
+    }
+
+    @Override
+    public void quick() {
+        ui.show("أوامر سريعة", Collections.emptyList(), java.util.Arrays.asList(
+                new Choice("افتح ملفاً", true, false, this::pickFile),
+                new Choice("مسح ضوئي ونسخ", false, false, this::scan),
+                new Choice("الحبر والحالة", false, false, this::printerStatus),
+                new Choice("ابحث عن طابعة Wi-Fi", false, false, this::searchWifi),
+                new Choice("طابعاتي", false, false, this::savedPrinters)));
+    }
+
     // ---- the pieces ----
 
     private void fail(Throwable e) {
@@ -671,7 +965,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     private static int number(Field e, int fallback) {
         try {
-            return Integer.parseInt(rangeText(e.getText()));
+            return Integer.parseInt(digits(e.getText()));
         } catch (NumberFormatException x) {
             return fallback;
         }

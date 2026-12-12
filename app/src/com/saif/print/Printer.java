@@ -34,6 +34,47 @@ final class Printer {
                 .putInt("dots", dots).putInt("labelW", labelW).putInt("labelH", labelH).putInt("gap", gap).apply();
     }
 
+    private static final String BREAK = "\u001f";
+
+    private String line() {
+        return String.join(BREAK, name, connection, address, language, path, String.valueOf(port), String.valueOf(dpi),
+                String.valueOf(dots), String.valueOf(labelW), String.valueOf(labelH), String.valueOf(gap));
+    }
+
+    /** The printers used before, so that changing between them is one press. */
+    static java.util.List<Printer> saved(Context c) {
+        java.util.List<Printer> out = new java.util.ArrayList<>();
+        String all = c.getSharedPreferences("printers", Context.MODE_PRIVATE).getString("all", "");
+        for (String line : all.split("\n")) {
+            String[] f = line.split(BREAK, -1);
+            if (f.length != 11) continue;
+            Printer p = new Printer();
+            p.name = f[0];
+            p.connection = f[1];
+            p.address = f[2];
+            p.language = f[3];
+            p.path = f[4];
+            p.port = Integer.parseInt(f[5]);
+            p.dpi = Integer.parseInt(f[6]);
+            p.dots = Integer.parseInt(f[7]);
+            p.labelW = Integer.parseInt(f[8]);
+            p.labelH = Integer.parseInt(f[9]);
+            p.gap = Integer.parseInt(f[10]);
+            out.add(p);
+        }
+        return out;
+    }
+
+    /** Keeps this printer in the list, or takes it out. */
+    void keep(Context c, boolean wanted) {
+        StringBuilder b = new StringBuilder();
+        if (wanted) b.append(line().replace('\n', ' ')).append('\n');
+        for (Printer p : saved(c)) {
+            if (!(p.connection.equals(connection) && p.address.equals(address))) b.append(p.line()).append('\n');
+        }
+        c.getSharedPreferences("printers", Context.MODE_PRIVATE).edit().putString("all", b.toString()).apply();
+    }
+
     boolean chosen() {
         return !address.isEmpty();
     }

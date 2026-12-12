@@ -16,11 +16,15 @@ import java.util.Map;
 
 /** A small IPP/2.0 client (RFC 8010, 8011): ask a printer what it takes, then print. */
 public final class Ipp {
-    public static final int PRINT_JOB = 0x0002, GET_PRINTER_ATTRIBUTES = 0x000B;
+    public static final int PRINT_JOB = 0x0002, CANCEL_JOB = 0x0008, GET_JOBS = 0x000A,
+            GET_PRINTER_ATTRIBUTES = 0x000B, IDENTIFY_PRINTER = 0x003C;
 
     public static final class Response {
         public int status;
         public final Map<String, List<String>> attributes = new LinkedHashMap<>();
+
+        /** One map for each job in an answer to Get-Jobs. */
+        public final List<Map<String, List<String>>> jobs = new ArrayList<>();
 
         public boolean ok() {
             return status < 0x0100;
@@ -93,10 +97,15 @@ public final class Ipp {
         r.status = in.readUnsignedShort();
         in.readInt();
         String last = null;
+        Map<String, List<String>> job = null;
         while (true) {
             int tag = in.read();
             if (tag < 0 || tag == 0x03) return r;
-            if (tag < 0x10) continue;
+            if (tag < 0x10) {
+                job = tag == 0x02 ? new LinkedHashMap<>() : null;
+                if (job != null) r.jobs.add(job);
+                continue;
+            }
             byte[] name = new byte[in.readUnsignedShort()];
             in.readFully(name);
             byte[] value = new byte[in.readUnsignedShort()];
@@ -122,6 +131,7 @@ public final class Ipp {
                 text = new String(value, StandardCharsets.UTF_8);
             }
             r.attributes.computeIfAbsent(last, k -> new ArrayList<>()).add(text);
+            if (job != null) job.computeIfAbsent(last, k -> new ArrayList<>()).add(text);
         }
     }
 

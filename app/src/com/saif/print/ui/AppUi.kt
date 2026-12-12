@@ -472,6 +472,8 @@ private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Label(sheet.title, 22, bold = true)
+            for (line in sheet.lines) Label(line, 14, Dim)
+            for (bar in sheet.bars) SupplyBar(bar)
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -480,6 +482,20 @@ private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
                 for (choice in sheet.choices) {
                     FlatButton(choice.label, choice.primary, Modifier.fillMaxWidth()) { model.press(sheet, choice) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupplyBar(bar: Bar) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Label(bar.label + " · " + if (bar.level < 0) "غير معروف" else "${bar.level}%", 13)
+        Box(Modifier.fillMaxWidth().height(10.dp).background(Color.White.copy(0.18f), Capsule())) {
+            if (bar.level > 0) {
+                // A black ink would not show on the dark panel: it is drawn grey.
+                val color = if (bar.color == 0xFF000000.toInt()) Color(0xFF9E9E9E) else Color(bar.color)
+                Box(Modifier.fillMaxWidth(bar.level / 100f).height(10.dp).background(color, Capsule()))
             }
         }
     }

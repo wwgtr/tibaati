@@ -50,6 +50,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -57,17 +58,13 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.catalog.components.LiquidButton
 import com.kyant.backdrop.catalog.components.LiquidSlider
-import com.kyant.backdrop.catalog.utils.rememberSdfShader
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
-import com.kyant.shapes.Rectangle
 import com.kyant.shapes.RoundedRectangle
 import com.saif.print.R
 import kotlinx.coroutines.launch
@@ -116,43 +113,14 @@ private fun Pair(content: @Composable androidx.compose.foundation.layout.RowScop
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
-/** The glass printer, shaped by a signed distance field as the lock screen's clock is. It can be dragged. */
-@Composable
-private fun Emblem(backdrop: Backdrop) {
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    val sdfShader = rememberSdfShader(R.drawable.printer_sdf)
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .graphicsLayer {
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-                .draggable2D(rememberDraggable2DState { delta -> offset += delta })
-                .drawPlainBackdrop(
-                    backdrop = backdrop,
-                    shape = { Rectangle },
-                    effects = {
-                        colorControls(brightness = -0.1f, contrast = 0.75f, saturation = 1.5f)
-                        blur(2f.dp.toPx())
-                        with(sdfShader) { apply() }
-                    },
-                    onDrawBackdrop = { drawBackdrop ->
-                        drawBackdrop()
-                        drawRect(Color.White.copy(alpha = 0.25f))
-                    }
-                )
-                .size(140.dp)
-        )
-    }
-}
-
 @Composable
 fun ContentScreen(model: UiModel, backdrop: Backdrop) {
     val look = model.look
     Page(130) {
         Heading("طباعتي", "اختر ما تريد طباعته", backdrop, look)
-        Emblem(backdrop)
+        Box(Modifier.fillMaxWidth().zIndex(1f), contentAlignment = Alignment.Center) {
+            Droplet(backdrop) { model.actions.quick() }
+        }
         LiquidButton({ model.tab = 2 }, backdrop, Modifier.fillMaxWidth(), surfaceColor = Color.Black.copy(0.3f)) {
             Label("🖨  " + model.printerName, 15)
         }
@@ -164,7 +132,10 @@ fun ContentScreen(model: UiModel, backdrop: Backdrop) {
             Tile(model, backdrop, R.drawable.ic_web, "صفحة ويب", "من عنوانها", Modifier.weight(1f)) { model.actions.webPage() }
             Tile(model, backdrop, R.drawable.ic_receipt, "إيصال", "مواد ومجموع", Modifier.weight(1f)) { model.actions.receipt() }
         }
-        Tile(model, backdrop, R.drawable.ic_code, "باركود و QR", "للملصقات والمنتجات", Modifier.fillMaxWidth()) { model.actions.barcode() }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_code, "باركود و QR", "للملصقات", Modifier.weight(1f)) { model.actions.barcode() }
+            Tile(model, backdrop, R.drawable.ic_printer, "مسح ونسخ", "من طابعة Wi-Fi", Modifier.weight(1f)) { model.actions.scan() }
+        }
     }
 }
 
@@ -192,7 +163,22 @@ fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
                     LiquidSlider(value, { model.changeCopies(it.roundToInt()) }, 1f..99f, 0.01f, card, Modifier.weight(1f))
                     FlatButton("+", false) { model.changeCopies(model.copies + 1) }
                 }
-                Input("الصفحات (فارغ = الكل)، مثال: 1-3,5", model.range, KeyboardType.Text, false) { model.range = it }
+                Input("الصفحات (فارغ = الكل)، مثال: 1-3,5", model.range, KeyboardType.Text, false) {
+                    model.range = it; model.actions.refresh()
+                }
+                FlatButton("صفحات بكل ورقة: " + model.perSheet, false, Modifier.fillMaxWidth()) {
+                    model.perSheet = if (model.perSheet == 4) 1 else model.perSheet * 2
+                    o.perSheet = model.perSheet; model.actions.refresh()
+                }
+                FlatButton("أي الصفحات: " + listOf("الكل", "الفردية", "الزوجية")[model.parity], false, Modifier.fillMaxWidth()) {
+                    model.parity = (model.parity + 1) % 3
+                    o.parity = model.parity; model.actions.refresh()
+                }
+                ToggleRow("ترتيب معكوس", model.reverse, card) { model.reverse = it; o.reverse = it; model.actions.refresh() }
+                ToggleRow("ترقيم الأوراق", model.numbers, card) { model.numbers = it; o.numbers = it; model.actions.refresh() }
+                Input("علامة مائية (اختياري)", model.watermark, KeyboardType.Text, false) {
+                    model.watermark = it.take(40); o.watermark = model.watermark.trim(); model.actions.refresh()
+                }
                 ToggleRow("أبيض وأسود (Wi-Fi)", model.gray, card) { model.gray = it; o.gray = it }
                 ToggleRow("على الوجهين", model.duplex, card) { model.duplex = it; o.duplex = it }
                 ToggleRow("ملء الورقة مع قص الأطراف", model.fill, card) { model.fill = it; o.fill = it }
@@ -200,6 +186,8 @@ fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
                 ToggleRow("تحسين الصور (حرارية)", model.dither, card) { model.dither = it; o.dither = it }
                 ToggleRow("قص الورق بعد الإيصال", model.cut, card) { model.cut = it; o.cut = it }
                 ToggleRow("عدسة مكبرة", model.magnifier, card) { model.magnifier = it }
+                FlatButton("مقاس الورق وجودة الطباعة", false, Modifier.fillMaxWidth()) { model.actions.paperOptions() }
+                FlatButton("حفظ PDF", false, Modifier.fillMaxWidth()) { model.actions.savePdf() }
                 FlatButton("تدوير 90 درجة", false, Modifier.fillMaxWidth()) { model.actions.rotate() }
                 FlatButton("لوحة التحكم السريعة", false, Modifier.fillMaxWidth()) { model.controlCenter = true }
             }
@@ -223,6 +211,22 @@ fun PrinterScreen(model: UiModel, backdrop: Backdrop) {
         Pair {
             Tile(model, backdrop, R.drawable.ic_usb, "USB", "بكابل OTG", Modifier.weight(1f)) { model.actions.chooseUsb() }
             Tile(model, backdrop, R.drawable.ic_bt, "بلوتوث", "إيصالات", Modifier.weight(1f)) { model.actions.chooseBluetooth() }
+        }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_eye, "الحبر والحالة", "مستوى الأحبار", Modifier.weight(1f)) { model.actions.printerStatus() }
+            Tile(model, backdrop, R.drawable.ic_file, "طابور المهام", "عرض وإلغاء", Modifier.weight(1f)) { model.actions.printQueue() }
+        }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_printer, "مسح ونسخ", "سكانر الطابعة", Modifier.weight(1f)) { model.actions.scan() }
+            Tile(model, backdrop, R.drawable.ic_wifi, "أين طابعتي؟", "تومض أو تصفر", Modifier.weight(1f)) { model.actions.identify() }
+        }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_ip, "فحص الشبكة", "يجد المخفية", Modifier.weight(1f)) { model.actions.findOnNetwork() }
+            Tile(model, backdrop, R.drawable.ic_web, "صفحة الطابعة", "إعداداتها بالمتصفح", Modifier.weight(1f)) { model.actions.printerPage() }
+        }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_receipt, "طابعاتي", "المحفوظة", Modifier.weight(1f)) { model.actions.savedPrinters() }
+            Tile(model, backdrop, R.drawable.ic_text, "صفحة اختبار", "ألوان وخطوط", Modifier.weight(1f)) { model.actions.testPage() }
         }
         LiquidButton({ model.actions.settings() }, backdrop, Modifier.fillMaxWidth(), tint = Color(0xFFFF8D28)) {
             Label("إعدادات الطابعة ونوعها", 16)

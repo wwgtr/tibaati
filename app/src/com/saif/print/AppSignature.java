@@ -15,7 +15,7 @@ import java.security.NoSuchAlgorithmException;
  * it does not hide the app, inspect other apps, or resist a debugger — none of that is here.
  */
 public final class AppSignature {
-    private Signature() { }
+    private AppSignature() { }
 
     /** Baked in after the first signed build; "" until then, which always passes. */
     private static final String EXPECTED = "";

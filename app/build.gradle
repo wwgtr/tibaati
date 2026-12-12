@@ -1,10 +1,13 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
     namespace 'com.saif.print'
-    compileSdk 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId 'com.saif.print'
@@ -30,6 +33,7 @@ android {
         main {
             manifest.srcFile 'AndroidManifest.xml'
             java.srcDirs = ['src']
+            kotlin.srcDirs = ['src']
             res.srcDirs = ['res']
         }
     }
@@ -41,6 +45,11 @@ android {
 }
 
 dependencies {
-    implementation 'com.github.QWEA0:liquidglass:v2.0.11'
-    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    // Liquid Glass by Kyant (Apache 2.0): https://github.com/Kyant0/AndroidLiquidGlass
+    implementation 'io.github.kyant0:backdrop:2.0.2'
+    implementation 'io.github.kyant0:shapes:1.2.1'
+    implementation 'org.jetbrains.compose.foundation:foundation:1.13.0'
+    implementation 'org.jetbrains.compose.ui:ui:1.13.0'
+    implementation 'org.jetbrains.compose.ui:ui-graphics:1.13.0'
+    implementation 'androidx.activity:activity-compose:1.13.0'
 }

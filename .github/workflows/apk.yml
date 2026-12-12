@@ -18,7 +18,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '9.9.3'
       - name: Keep one signing key between runs
         uses: actions/cache@v4
         with:

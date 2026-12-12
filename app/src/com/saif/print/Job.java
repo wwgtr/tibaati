@@ -23,11 +23,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Turns pages and the chosen options into what the printer takes, and sends it. */
-final class Job {
-    static final class Options {
-        int copies = 1, rotate = 0;
-        boolean gray, duplex, fill, dither = true, letter, cut = true;
-        final List<Integer> pages = new ArrayList<>();
+public final class Job {
+    public static final class Options {
+        public int copies = 1, rotate = 0;
+        public boolean gray, duplex, fill, dither = true, letter, cut = true;
+        public final List<Integer> pages = new ArrayList<>();
     }
 
     private final Context context;

@@ -5,6 +5,7 @@ package com.saif.print.ui
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseIn
 import androidx.compose.animation.core.VectorConverter
@@ -245,7 +246,7 @@ half4 main(float2 coord) {
 private fun PageBadge(model: UiModel, backdrop: Backdrop) {
     val layer = rememberGraphicsLayer()
     val luminanceAnimation = remember { Animatable(0f) }
-    val contentColorAnimation = remember { Animatable(Color.White) }
+    val contentColorAnimation = remember { ColorAnimatable(Color.White) }
     LaunchedEffect(layer) {
         val buffer = IntArray(25)
         while (isActive) {

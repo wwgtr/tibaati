@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.saif.print'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.saif.print'
+        minSdk 26
+        targetSdk 36
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as int)
+        versionName "1.1.${System.getenv('VERSION_CODE') ?: '1'}"
+    }
+
+    // The same key between builds, so that an update installs over the last one.
+    signingConfigs {
+        app {
+            storeFile file(System.getenv('KEYSTORE') ?: "${rootDir}/signing/debug.keystore")
+            storePassword 'android'
+            keyAlias 'debug'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.app }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'com.github.QWEA0:liquidglass:v2.0.11'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+}

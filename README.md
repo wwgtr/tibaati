@@ -32,3 +32,6 @@ IPP (PDF وPWG وURF وJPEG وPCL)، ‏ESC/POS، ‏TSPL، ‏ZPL، ‏PCL 5.
 
 ## البناء
 من تبويب Actions شغّل APK ثم نزّل `print-apk`. للاختبار: `sh test/run.sh`.
+
+## المكتبات
+[Liquid-Glass-Android](https://github.com/QWEA0/Liquid-Glass-Android) (رخصة MIT) للأزرار وشريط التبويبات.

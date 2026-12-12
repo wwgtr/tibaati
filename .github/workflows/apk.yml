@@ -12,6 +12,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Engine tests
         run: sh test/run.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
       - name: Keep one signing key between runs
         uses: actions/cache@v4
         with:
@@ -20,9 +27,12 @@ jobs:
       - name: Build
         run: |
           mkdir -p signing
-          KEYSTORE="$PWD/signing/debug.keystore" VERSION_CODE=$GITHUB_RUN_NUMBER ./build.sh
+          [ -f signing/debug.keystore ] || keytool -genkeypair -keystore signing/debug.keystore -storepass android \
+            -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=debug"
+          VERSION_CODE=$GITHUB_RUN_NUMBER gradle :app:assembleRelease
+          mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/print.apk
       - uses: actions/upload-artifact@v4
         with:
           name: print-apk
-          path: build/print.apk
+          path: out/print.apk
           if-no-files-found: error

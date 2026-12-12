@@ -2,7 +2,6 @@ package com.saif.print;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -26,9 +25,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -37,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.example.liquidglass.LiquidGlassTabBar;
 import com.saif.print.core.Office;
 import com.saif.print.core.Presets;
 
@@ -62,11 +61,16 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Job.Options options = new Job.Options();
 
+    private static final int CONTENT = 0, PREVIEW = 1, PRINTER = 2;
+
     private FrameLayout root;
     private LinearLayout preview;
-    private TextView printerText, status;
-    private EditText copies, range;
-    private Button printButton, systemButton;
+    private TextView printerText, printerDetail, chip, status, copiesText;
+    private EditText range;
+    private View printButton, systemButton, actions;
+    private final View[] screens = new View[3];
+    private LiquidGlassTabBar tabs;
+    private Ui ui;
     private Printer printer;
     private Pages pages;
     private boolean busy;
@@ -83,60 +87,160 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         printer = Printer.load(this);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+
         root = new FrameLayout(this);
-        root.setFitsSystemWindows(true);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(244, 245, 250));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        body.setPadding(dp(16), dp(16), dp(16), dp(32));
-        scroll.addView(body);
-        root.addView(scroll);
+        Background background = new Background(this);
+        root.addView(background, new FrameLayout.LayoutParams(-1, -1));
+        ui = new Ui(this, background);
+        LinearLayout content = screen(CONTENT), print = screen(PREVIEW), device = screen(PRINTER);
+
+        ui.title(content, "طباعتي", "اختر ما تريد طباعته");
+        chip = ui.text(content, "", 14, Ui.TEXT);
+        chip.setBackground(ui.round(0x24FFFFFF, 18));
+        chip.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12));
+        ((LinearLayout.LayoutParams) chip.getLayoutParams()).topMargin = ui.dp(16);
+        chip.setOnClickListener(v -> show(PRINTER));
+        ui.grid(content,
+                new Ui.Tile(R.drawable.ic_file, "ملف", "PDF وصور وWord وExcel", v -> pickFile()),
+                new Ui.Tile(R.drawable.ic_text, "نص", "اكتب واطبع", v -> writeText()),
+                new Ui.Tile(R.drawable.ic_web, "صفحة ويب", "من عنوانها", v -> webPage()),
+                new Ui.Tile(R.drawable.ic_receipt, "إيصال", "مواد ومجموع", v -> receipt()),
+                new Ui.Tile(R.drawable.ic_code, "باركود و QR", "للملصقات والمنتجات", v -> barcode()));
+
+        ui.title(print, "المعاينة", "راجع الصفحات ثم اطبع");
+        status = ui.text(print, "لم تختر محتوى بعد", 15, Ui.TEXT);
+        status.setPadding(ui.dp(4), ui.dp(14), ui.dp(4), ui.dp(4));
+        preview = ui.column();
+        print.addView(preview, Ui.full(ui.dp(8)));
+        options(print);
+
+        ui.title(device, "الطابعة", "طريقة التوصيل ونوع الطابعة");
+        LinearLayout current = ui.card(device);
+        printerText = ui.text(current, "", 19, Ui.TEXT);
+        printerDetail = ui.text(current, "", 14, Ui.DIM);
+        ui.section(device, "توصيل طابعة");
+        ui.grid(device,
+                new Ui.Tile(R.drawable.ic_wifi, "Wi-Fi", "بحث تلقائي", v -> searchWifi()),
+                new Ui.Tile(R.drawable.ic_ip, "عنوان IP", "إدخال يدوي", v -> addByAddress()),
+                new Ui.Tile(R.drawable.ic_usb, "USB", "بكابل OTG", v -> chooseUsb()),
+                new Ui.Tile(R.drawable.ic_bt, "بلوتوث", "إيصالات", v -> chooseBluetooth()));
+        device.addView(ui.button("إعدادات الطابعة ونوعها", false, v -> settings()), Ui.full(ui.dp(16)));
+
+        LinearLayout bar = ui.row();
+        bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        systemButton = ui.button("أندرويد", false, v -> print(true));
+        printButton = ui.button("طباعة", true, v -> print(false));
+        bar.addView(systemButton, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
+        wide.leftMargin = ui.dp(10);
+        bar.addView(printButton, wide);
+        actions = bar;
+        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        // The bar's glass is laid out left to right; the tabs are listed from the left.
+        tabs = new LiquidGlassTabBar(this);
+        tabs.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        tabs.setCornerRadius(ui.dp(34));
+        tabs.setTabs(java.util.Arrays.asList(
+                new LiquidGlassTabBar.TabItem("الطابعة", getDrawable(R.drawable.ic_printer)),
+                new LiquidGlassTabBar.TabItem("المعاينة", getDrawable(R.drawable.ic_eye)),
+                new LiquidGlassTabBar.TabItem("المحتوى", getDrawable(R.drawable.ic_file))));
+        tabs.setSelectedIndex(2);
+        tabs.setOnTabSelected(index -> {
+            show(2 - index);
+            return kotlin.Unit.INSTANCE;
+        });
+        root.addView(tabs, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         setContentView(root);
 
-        heading(body, "الطابعة");
-        printerText = text(body, "");
-        button(body, "بحث في شبكة Wi-Fi", v -> searchWifi());
-        button(body, "إضافة بعنوان IP", v -> addByAddress());
-        button(body, "طابعة USB (كابل OTG)", v -> chooseUsb());
-        button(body, "طابعة بلوتوث", v -> chooseBluetooth());
-        button(body, "إعدادات الطابعة ونوعها", v -> settings());
-
-        heading(body, "ماذا تطبع؟");
-        button(body, "ملف: PDF / صورة / Word / Excel / نص", v -> pickFile());
-        button(body, "كتابة نص", v -> writeText());
-        button(body, "صفحة ويب", v -> webPage());
-        button(body, "إيصال", v -> receipt());
-        button(body, "باركود أو QR", v -> barcode());
-
-        heading(body, "خيارات الطباعة");
-        copies = field(body, "عدد النسخ", "1", InputType.TYPE_CLASS_NUMBER);
-        range = field(body, "الصفحات (فارغ = الكل)، مثال: 1-3,5", "", InputType.TYPE_CLASS_TEXT);
-        check(body, "أبيض وأسود (طابعات Wi-Fi)", false, v -> options.gray = v);
-        check(body, "على الوجهين (إن دعمتها الطابعة)", false, v -> options.duplex = v);
-        check(body, "ملء الورقة (مع قص الأطراف)", false, v -> options.fill = v);
-        check(body, "ورق Letter بدل A4", false, v -> options.letter = v);
-        check(body, "تحسين تدرج الصور (حرارية وملصقات)", true, v -> options.dither = v);
-        check(body, "قص الورق بعد الإيصال", true, v -> options.cut = v);
-        button(body, "تدوير 90 درجة", v -> {
-            options.rotate = (options.rotate + 90) % 360;
-            showPreview();
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop(), bottom = insets.getSystemWindowInsetBottom();
+            for (View s : screens) s.setPadding(0, top, 0, 0);
+            FrameLayout.LayoutParams t = (FrameLayout.LayoutParams) tabs.getLayoutParams();
+            t.setMargins(ui.dp(16), 0, ui.dp(16), bottom + ui.dp(10));
+            tabs.setLayoutParams(t);
+            FrameLayout.LayoutParams b = (FrameLayout.LayoutParams) actions.getLayoutParams();
+            b.setMargins(ui.dp(16), 0, ui.dp(16), bottom + ui.dp(90));
+            actions.setLayoutParams(b);
+            return insets;
         });
-
-        heading(body, "المعاينة");
-        preview = new LinearLayout(this);
-        preview.setOrientation(LinearLayout.VERTICAL);
-        body.addView(preview);
-        status = text(body, "اختر محتوى للمعاينة");
-        printButton = button(body, "طباعة مباشرة", v -> print(false));
-        systemButton = button(body, "طباعة عبر أندرويد (لكل الطابعات التي لها خدمة طباعة)", v -> print(true));
+        show(CONTENT);
         showPrinter();
 
         IntentFilter f = new IntentFilter(USB_PERMISSION);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbAnswer, f, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbAnswer, f);
         if (saved == null) received(getIntent());
+    }
+
+    /** One tab's page: a column that scrolls, with room below for the bar. */
+    private LinearLayout screen(int which) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body = ui.column();
+        body.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        body.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(which == PREVIEW ? 210 : 130));
+        scroll.addView(body);
+        screens[which] = scroll;
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        return body;
+    }
+
+    private void show(int which) {
+        for (int i = 0; i < screens.length; i++) screens[i].setVisibility(i == which ? View.VISIBLE : View.GONE);
+        actions.setVisibility(which == PREVIEW ? View.VISIBLE : View.GONE);
+        if (tabs.getSelectedIndex() != 2 - which) tabs.setSelectedIndex(2 - which);
+    }
+
+    private void options(LinearLayout page) {
+        ui.section(page, "خيارات الطباعة");
+        LinearLayout c = ui.card(page);
+        LinearLayout count = ui.row();
+        TextView label = new TextView(this);
+        label.setText("عدد النسخ");
+        label.setTextSize(15);
+        label.setTextColor(Ui.TEXT);
+        count.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        stepper(count, "−", -1);
+        copiesText = new TextView(this);
+        copiesText.setText("1");
+        copiesText.setTextSize(18);
+        copiesText.setTextColor(Ui.TEXT);
+        copiesText.setGravity(Gravity.CENTER);
+        count.addView(copiesText, new LinearLayout.LayoutParams(ui.dp(48), -2));
+        stepper(count, "+", 1);
+        c.addView(count, Ui.full(ui.dp(4)));
+        range = ui.field(c, "الصفحات (فارغ = الكل)", "", InputType.TYPE_CLASS_TEXT);
+        range.setHint("مثال: 1-3,5");
+        ui.toggle(c, "أبيض وأسود (طابعات Wi-Fi)", options.gray, v -> options.gray = v);
+        ui.toggle(c, "على الوجهين", options.duplex, v -> options.duplex = v);
+        ui.toggle(c, "ملء الورقة (مع قص الأطراف)", options.fill, v -> options.fill = v);
+        ui.toggle(c, "ورق Letter بدل A4", options.letter, v -> options.letter = v);
+        ui.toggle(c, "تحسين تدرج الصور (حرارية)", options.dither, v -> options.dither = v);
+        ui.toggle(c, "قص الورق بعد الإيصال", options.cut, v -> options.cut = v);
+        ui.item(c, "تدوير 90 درجة", false, v -> {
+            options.rotate = (options.rotate + 90) % 360;
+            showPreview();
+        });
+    }
+
+    private void stepper(LinearLayout row, String sign, int by) {
+        TextView t = new TextView(this);
+        t.setText(sign);
+        t.setTextSize(22);
+        t.setTextColor(Ui.TEXT);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(ui.round(0x26FFFFFF, 14));
+        t.setOnClickListener(v -> {
+            options.copies = Math.max(1, Math.min(99, options.copies + by));
+            copiesText.setText(String.valueOf(options.copies));
+        });
+        row.addView(t, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
     }
 
     @Override
@@ -185,6 +289,7 @@ public final class MainActivity extends Activity {
             say("افتح الملف من زر «ملف» داخل التطبيق");
             return;
         }
+        show(PREVIEW);
         status.setText("جارٍ فتح الملف…");
         final int mine = ++generation;
         worker.execute(() -> {
@@ -228,6 +333,7 @@ public final class MainActivity extends Activity {
     }
 
     private void html(String html, String address) {
+        show(PREVIEW);
         status.setText("جارٍ تجهيز المعاينة…");
         final int mine = ++generation;
         int css = 794, out = 1654;
@@ -253,16 +359,16 @@ public final class MainActivity extends Activity {
     }
 
     private void writeText() {
-        EditText e = new EditText(this);
-        e.setMinLines(5);
-        dialog("اكتب النص", e, () -> html(textHtml(e.getText().toString()), null));
+        LinearLayout box = ui.column();
+        EditText e = ui.field(box, "النص", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        ui.ask("اكتب النص", box, "معاينة", () -> html(textHtml(e.getText().toString()), null));
     }
 
     private void webPage() {
-        EditText e = new EditText(this);
+        LinearLayout box = ui.column();
+        EditText e = ui.field(box, "عنوان الصفحة", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         e.setHint("example.com");
-        e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        dialog("عنوان الصفحة", e, () -> {
+        ui.ask("صفحة ويب", box, "معاينة", () -> {
             String a = e.getText().toString().trim();
             if (a.isEmpty()) return;
             html(null, a.contains("://") ? a : "https://" + a);
@@ -270,15 +376,12 @@ public final class MainActivity extends Activity {
     }
 
     private void receipt() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        EditText shop = field(box, "اسم المحل", "", InputType.TYPE_CLASS_TEXT);
-        EditText items = field(box, "المواد، كل سطر: الاسم ; العدد ; السعر", "",
+        LinearLayout box = ui.column();
+        EditText shop = ui.field(box, "اسم المحل", "", InputType.TYPE_CLASS_TEXT);
+        EditText items = ui.field(box, "المواد، كل سطر: الاسم ; العدد ; السعر", "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        items.setSingleLine(false);
-        items.setMinLines(4);
-        EditText note = field(box, "ملاحظة أسفل الإيصال", "شكراً لزيارتكم", InputType.TYPE_CLASS_TEXT);
-        dialog("إيصال", box, () -> {
+        EditText note = ui.field(box, "ملاحظة أسفل الإيصال", "شكراً لزيارتكم", InputType.TYPE_CLASS_TEXT);
+        ui.ask("إيصال", box, "معاينة", () -> {
             StringBuilder b = new StringBuilder("<!DOCTYPE html><meta charset=\"utf-8\"><body dir=\"rtl\" style=\"margin:6px;"
                     + "font:16px sans-serif\"><h2 style=\"text-align:center\">");
             Office.escape(shop.getText().toString(), b);
@@ -319,12 +422,18 @@ public final class MainActivity extends Activity {
     }
 
     private void barcode() {
-        EditText e = new EditText(this);
-        e.setHint("النص أو الرقم");
-        new AlertDialog.Builder(this).setTitle("باركود أو QR").setView(e)
-                .setPositiveButton("QR", (d, w) -> makeCode(e.getText().toString(), true))
-                .setNeutralButton("باركود 128", (d, w) -> makeCode(e.getText().toString(), false))
-                .setNegativeButton("إلغاء", null).show();
+        LinearLayout box = ui.column();
+        EditText e = ui.field(box, "النص أو الرقم", "", InputType.TYPE_CLASS_TEXT);
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        ui.item(box, "رمز QR", true, v -> {
+            d[0].dismiss();
+            makeCode(e.getText().toString(), true);
+        });
+        ui.item(box, "باركود 128", false, v -> {
+            d[0].dismiss();
+            makeCode(e.getText().toString(), false);
+        });
+        d[0] = ui.sheet("باركود أو QR", box);
     }
 
     private void makeCode(String s, boolean qr) {
@@ -353,6 +462,7 @@ public final class MainActivity extends Activity {
             pages = p;
             if (old != null) worker.execute(old::close);
             options.rotate = 0;
+            show(PREVIEW);
             showPreview();
         });
     }
@@ -403,7 +513,6 @@ public final class MainActivity extends Activity {
             return;
         }
         if (busy) return;
-        options.copies = Math.max(1, Math.min(99, number(copies, 1)));
         options.pages.clear();
         try {
             String r = rangeText(range.getText().toString().trim());
@@ -464,9 +573,11 @@ public final class MainActivity extends Activity {
     // ---- printers ----
 
     private void showPrinter() {
-        printerText.setText(printer.chosen()
-                ? printer.name + "\n" + printer.connection + " · " + printer.language
-                : "لم تُختر طابعة");
+        String how = printer.connection.equals(Printer.WIFI) ? "Wi-Fi"
+                : printer.connection.equals(Printer.USB) ? "USB" : "بلوتوث";
+        printerText.setText(printer.chosen() ? printer.name : "لم تُختر طابعة");
+        printerDetail.setText(printer.chosen() ? how + " · " + printer.language : "اختر طريقة التوصيل أدناه");
+        chip.setText(printer.chosen() ? "🖨  " + printer.name + " · " + how : "🖨  اضغط لاختيار طابعة");
     }
 
     private void use(Printer p) {
@@ -476,8 +587,7 @@ public final class MainActivity extends Activity {
     }
 
     private void choose(String title, List<String> names, java.util.function.IntConsumer picked) {
-        new AlertDialog.Builder(this).setTitle(title)
-                .setItems(names.toArray(new String[0]), (d, i) -> picked.accept(i)).show();
+        ui.choose(title, names, picked);
     }
 
     private void searchWifi() {
@@ -533,7 +643,7 @@ public final class MainActivity extends Activity {
             nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, l);
             listeners.add(l);
         }
-        status.setText("جارٍ البحث عن الطابعات…");
+        printerDetail.setText("جارٍ البحث عن الطابعات…");
         say("جارٍ البحث لمدة 6 ثوانٍ");
         main.postDelayed(() -> {
             for (NsdManager.DiscoveryListener l : listeners) {
@@ -542,7 +652,7 @@ public final class MainActivity extends Activity {
                 } catch (IllegalArgumentException ignored) { }
             }
             if (isFinishing() || isDestroyed()) return;
-            status.setText("");
+            showPrinter();
             if (found.isEmpty()) {
                 say("لم أجد طابعات. جرّب «إضافة بعنوان IP»");
                 return;
@@ -554,9 +664,10 @@ public final class MainActivity extends Activity {
     }
 
     private void addByAddress() {
-        EditText e = new EditText(this);
+        LinearLayout box = ui.column();
+        EditText e = ui.field(box, "عنوان IP للطابعة", "", InputType.TYPE_CLASS_PHONE);
         e.setHint("192.168.1.50");
-        dialog("عنوان IP للطابعة", e, () -> {
+        ui.ask("إضافة بعنوان IP", box, "إضافة", () -> {
             String a = e.getText().toString().trim();
             if (a.isEmpty()) return;
             Printer p = new Printer();
@@ -640,11 +751,9 @@ public final class MainActivity extends Activity {
             say("اختر طابعة أولاً");
             return;
         }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), 0, dp(16), 0);
+        LinearLayout box = ui.column();
         final Printer p = printer;
-        button(box, "اختر من الطابعات المشهورة", null).setOnClickListener(v -> {
+        ui.item(box, "اختر من الطابعات المشهورة", false, v -> {
             List<String> names = new ArrayList<>();
             for (Presets.Model m : Presets.ALL) names.add(m.name + " — " + m.note);
             choose("الطرازات", names, i -> {
@@ -663,37 +772,38 @@ public final class MainActivity extends Activity {
         });
         String[] languages = {"IPP", "ESCPOS", "TSPL", "ZPL", "PCL"};
         String[] labels = {"Wi-Fi حديثة (IPP)", "حرارية للإيصالات (ESC/POS)", "ملصقات TSPL", "ملصقات Zebra (ZPL)", "ليزر (PCL)"};
-        Button kind = button(box, "نوع الطابعة: " + p.language, null);
+        TextView kind = ui.item(box, "نوع الطابعة: " + p.language, false, null);
         kind.setOnClickListener(v -> choose("نوع الطابعة", java.util.Arrays.asList(labels), i -> {
             p.language = languages[i];
             p.port = i == 0 ? 631 : 9100;
             kind.setText("نوع الطابعة: " + p.language);
             use(p);
         }));
-        Button width = button(box, "عرض الورق الحراري: " + (p.dots <= 384 ? "58mm" : "80mm"), null);
+        TextView width = ui.item(box, "عرض الورق الحراري: " + (p.dots <= 384 ? "58mm" : "80mm"), false, null);
         width.setOnClickListener(v -> {
             p.dots = p.dots <= 384 ? 576 : 384;
             width.setText("عرض الورق الحراري: " + (p.dots <= 384 ? "58mm" : "80mm"));
             use(p);
         });
-        EditText w = field(box, "عرض الملصق (mm)", String.valueOf(p.labelW), InputType.TYPE_CLASS_NUMBER);
-        EditText h = field(box, "ارتفاع الملصق (mm)", String.valueOf(p.labelH), InputType.TYPE_CLASS_NUMBER);
-        EditText gap = field(box, "الفراغ بين الملصقات (mm)", String.valueOf(p.gap), InputType.TYPE_CLASS_NUMBER);
-        ScrollView s = new ScrollView(this);
-        s.addView(box);
-        new AlertDialog.Builder(this).setTitle("إعدادات الطابعة").setView(s).setPositiveButton("حفظ", (d, x) -> {
+        EditText w = ui.field(box, "عرض الملصق (mm)", String.valueOf(p.labelW), InputType.TYPE_CLASS_NUMBER);
+        EditText h = ui.field(box, "ارتفاع الملصق (mm)", String.valueOf(p.labelH), InputType.TYPE_CLASS_NUMBER);
+        EditText gap = ui.field(box, "الفراغ بين الملصقات (mm)", String.valueOf(p.gap), InputType.TYPE_CLASS_NUMBER);
+        ui.ask("إعدادات الطابعة", box, "حفظ", () -> {
             printer.labelW = Math.max(10, Math.min(120, number(w, printer.labelW)));
             printer.labelH = Math.max(10, Math.min(300, number(h, printer.labelH)));
             printer.gap = Math.max(0, Math.min(20, number(gap, printer.gap)));
             use(printer);
-        }).show();
+        });
     }
 
     // ---- the pieces ----
 
     private void fail(Throwable e) {
         String why = e instanceof OutOfMemoryError ? "المستند كبير على ذاكرة الهاتف" : String.valueOf(e.getMessage());
-        main.post(() -> status.setText("خطأ: " + why));
+        main.post(() -> {
+            status.setText("خطأ: " + why);
+            say("خطأ: " + why);
+        });
     }
 
     private void say(String s) {
@@ -710,52 +820,5 @@ public final class MainActivity extends Activity {
         } catch (NumberFormatException x) {
             return fallback;
         }
-    }
-
-    private TextView text(LinearLayout parent, String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(15);
-        t.setPadding(0, dp(4), 0, dp(8));
-        parent.addView(t);
-        return t;
-    }
-
-    private void heading(LinearLayout parent, String s) {
-        TextView t = text(parent, s);
-        t.setTextSize(20);
-        t.setTextColor(Color.rgb(40, 53, 147));
-        t.setPadding(0, dp(20), 0, dp(6));
-    }
-
-    private Button button(LinearLayout parent, String s, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(click);
-        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
-        return b;
-    }
-
-    private EditText field(LinearLayout parent, String label, String value, int type) {
-        text(parent, label);
-        EditText e = new EditText(this);
-        e.setInputType(type);
-        e.setText(value);
-        parent.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        return e;
-    }
-
-    private void check(LinearLayout parent, String s, boolean on, java.util.function.Consumer<Boolean> changed) {
-        CheckBox c = new CheckBox(this);
-        c.setText(s);
-        c.setChecked(on);
-        c.setOnCheckedChangeListener((v, value) -> changed.accept(value));
-        parent.addView(c);
-    }
-
-    private void dialog(String title, View view, Runnable ok) {
-        new AlertDialog.Builder(this).setTitle(title).setView(view)
-                .setPositiveButton("موافق", (d, w) -> ok.run()).setNegativeButton("إلغاء", null).show();
     }
 }

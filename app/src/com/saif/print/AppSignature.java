@@ -17,7 +17,7 @@ import java.security.NoSuchAlgorithmException;
 public final class AppSignature {
     private AppSignature() { }
 
-    /** Baked in after the first signed build; "" until then, which always passes. */
+    /** Set by the build workflow to this signing key's own fingerprint; empty (and always passing) until then. */
     private static final String EXPECTED = "";
 
     public static boolean original(Context c) {

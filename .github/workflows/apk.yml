@@ -29,6 +29,10 @@ jobs:
           mkdir -p signing
           [ -f signing/debug.keystore ] || keytool -genkeypair -keystore signing/debug.keystore -storepass android \
             -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=debug"
+          # Bakes in this signing key's own fingerprint, so the app can tell a resigned, repackaged copy from this one.
+          FINGERPRINT=$(keytool -list -v -keystore signing/debug.keystore -storepass android -alias debug \
+            | grep 'SHA256:' | head -1 | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')
+          sed -i "s/EXPECTED = \"\"/EXPECTED = \"$FINGERPRINT\"/" app/src/com/saif/print/AppSignature.java
           VERSION_CODE=$GITHUB_RUN_NUMBER gradle :app:assembleRelease
           mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/print.apk
       - uses: actions/upload-artifact@v4

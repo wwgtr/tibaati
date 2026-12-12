@@ -1,0 +1,28 @@
+name: APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine tests
+        run: sh test/run.sh
+      - name: Keep one signing key between runs
+        uses: actions/cache@v4
+        with:
+          path: signing
+          key: signing-key-v1
+      - name: Build
+        run: |
+          mkdir -p signing
+          KEYSTORE="$PWD/signing/debug.keystore" VERSION_CODE=$GITHUB_RUN_NUMBER ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: print-apk
+          path: build/print.apk
+          if-no-files-found: error

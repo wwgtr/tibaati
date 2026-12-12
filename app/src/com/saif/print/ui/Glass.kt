@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -138,7 +139,9 @@ fun GlassTile(
 
 @Composable
 fun ToggleRow(label: String, value: Boolean, backdrop: Backdrop, onChange: (Boolean) -> Unit) {
-    val selected = remember(value) { { value } }
+    // The toggle keeps the first lambda it is given, so that one must read the latest value.
+    val latest = rememberUpdatedState(value)
+    val selected = remember { { latest.value } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Label(label, 15, modifier = Modifier.weight(1f).padding(end = 12.dp))
         LiquidToggle(selected, onChange, backdrop)

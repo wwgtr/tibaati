@@ -36,6 +36,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 
@@ -116,6 +117,13 @@ fun GlassTile(
                     vibrancy()
                     blur(look.blur.dp.toPx())
                     lens(look.height.dp.toPx(), look.amount.dp.toPx(), chromaticAberration = look.aberration)
+                },
+                highlight = {
+                    val progress = interactiveHighlight.pressProgress
+                    Highlight.Ambient.copy(alpha = 0.5f + 0.5f * progress)
+                },
+                innerShadow = {
+                    InnerShadow(radius = 10f.dp * interactiveHighlight.pressProgress, alpha = interactiveHighlight.pressProgress)
                 },
                 layerBlock = {
                     val scale = lerp(1f, 1f + 4f.dp.toPx() / size.height, interactiveHighlight.pressProgress)

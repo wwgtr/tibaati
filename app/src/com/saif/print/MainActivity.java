@@ -1048,6 +1048,22 @@ public final class MainActivity extends ComponentActivity implements Actions {
     }
 
     @Override
+    public void openChannel() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/TechCsl")));
+        } catch (android.content.ActivityNotFoundException e) {
+            say("لا يوجد متصفح أو تطبيق تيليجرام");
+        }
+    }
+
+    @Override
+    public void shareApp() {
+        Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "جرّب «طباعتي» للطباعة من الهاتف مباشرة:\nhttps://t.me/TechCsl");
+        startActivity(Intent.createChooser(share, "مشاركة التطبيق"));
+    }
+
+    @Override
     public void quick() {
         ui.show("أوامر سريعة", Collections.emptyList(), java.util.Arrays.asList(
                 new Choice("افتح ملفاً", true, false, this::pickFile),

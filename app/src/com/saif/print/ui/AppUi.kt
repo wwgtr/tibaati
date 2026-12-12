@@ -146,7 +146,8 @@ private fun App(model: UiModel) {
                     0 -> ContentScreen(model, wall)
                     1 -> PreviewScreen(model, wall, pages)
                     2 -> PrinterScreen(model, wall)
-                    else -> GlassScreen(model, wall)
+                    3 -> GlassScreen(model, wall)
+                    else -> AboutScreen(model, wall)
                 }
             }
         }
@@ -196,12 +197,12 @@ private fun Tabs(model: UiModel, backdrop: Backdrop) {
         selectedTabIndex = selected,
         onTabSelected = { model.tab = it },
         backdrop = backdrop,
-        tabsCount = 4,
+        tabsCount = 5,
         modifier = Modifier.fillMaxWidth()
     ) {
-        val names = listOf("المحتوى", "المعاينة", "الطابعة", "الزجاج")
-        val icons = listOf(R.drawable.ic_file, R.drawable.ic_eye, R.drawable.ic_printer, R.drawable.ic_text)
-        repeat(4) { index ->
+        val names = listOf("المحتوى", "المعاينة", "الطابعة", "الزجاج", "عن التطبيق")
+        val icons = listOf(R.drawable.ic_file, R.drawable.ic_eye, R.drawable.ic_printer, R.drawable.ic_text, R.drawable.ic_about)
+        repeat(5) { index ->
             LiquidBottomTab({ model.tab = index }) {
                 Image(painterResource(icons[index]), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(White))
                 Label(names[index], 12)
@@ -321,7 +322,7 @@ private fun PageBadge(model: UiModel, backdrop: Backdrop) {
         ) {
             BasicText(
                 "${model.pages.size}\nصفحة",
-                style = TextStyle(Color.Unspecified, 15.sp, textAlign = TextAlign.Center),
+                style = TextStyle(Color.Unspecified, 15.sp, fontFamily = AppFont, textAlign = TextAlign.Center),
                 color = { contentColorAnimation.value }
             )
         }

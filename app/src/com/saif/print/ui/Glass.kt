@@ -38,7 +38,20 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
+import com.saif.print.R
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import com.kyant.shapes.RoundedRectangle
+
+val AppFont = FontFamily(
+    Font(R.font.ibm_plex_thin, FontWeight.Thin),
+    Font(R.font.ibm_plex_extralight, FontWeight.ExtraLight),
+    Font(R.font.ibm_plex_light, FontWeight.Light),
+    Font(R.font.ibm_plex_regular, FontWeight.Normal),
+    Font(R.font.ibm_plex_medium, FontWeight.Medium),
+    Font(R.font.ibm_plex_semibold, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_bold, FontWeight.Bold)
+)
 
 val White = Color.White
 val Dim = Color.White.copy(alpha = 0.72f)
@@ -58,6 +71,7 @@ fun Label(
         modifier,
         style = TextStyle(
             color, size.sp, if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            fontFamily = AppFont,
             textAlign = if (center) TextAlign.Center else TextAlign.Start
         )
     )

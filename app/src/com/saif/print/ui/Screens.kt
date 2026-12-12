@@ -160,6 +160,19 @@ fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
 }
 
 @Composable
+fun AboutScreen(model: UiModel, backdrop: Backdrop) {
+    Page(130) {
+        Heading("عن التطبيق", "طباعتي · للطباعة والمسح من هاتفك مباشرة", backdrop, model.look)
+        Tile(model, backdrop, R.drawable.ic_telegram, "قناتنا على تيليجرام", "تطبيقات جديدة ومجانية بالكامل",
+            Modifier.fillMaxWidth()) { model.actions.openChannel() }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_share, "شارك التطبيق", "مع من يحتاجه", Modifier.weight(1f)) { model.actions.shareApp() }
+            Tile(model, backdrop, R.drawable.ic_about, "الإصدار", model.version, Modifier.weight(1f)) { }
+        }
+    }
+}
+
+@Composable
 fun PrinterScreen(model: UiModel, backdrop: Backdrop) {
     val look = model.look
     Page(130) {
@@ -300,7 +313,7 @@ fun Input(label: String, value: String, type: KeyboardType, lines: Boolean, chan
             minLines = if (lines) 3 else 1,
             maxLines = if (lines) 8 else 1,
             keyboardOptions = KeyboardOptions(keyboardType = type),
-            textStyle = TextStyle(Color.White, 16.sp),
+            textStyle = TextStyle(Color.White, 16.sp, fontFamily = AppFont),
             cursorBrush = SolidColor(Accent),
             decorationBox = { inner -> FieldBox(inner) }
         )

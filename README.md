@@ -34,4 +34,4 @@ IPP (PDF وPWG وURF وJPEG وPCL)، ‏ESC/POS، ‏TSPL، ‏ZPL، ‏PCL 5.
 من تبويب Actions شغّل APK ثم نزّل `print-apk`. للاختبار: `sh test/run.sh`.
 
 ## المكتبات
-الواجهة الزجاجية من [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) لـ Kyant (رخصة Apache 2.0). الملفات في `app/src/com/kyant/` منسوخة من تطبيق العرض فيه، والرخصة في `app/licenses/`.
+الواجهة الزجاجية والخط مبنيان على عملين مفتوحي المصدر؛ رخصتاهما الكاملتان في `app/licenses/` كما تشترطان، ولا يظهر أي ذكر لهما داخل واجهة التطبيق نفسه.

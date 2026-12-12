@@ -1,4 +1,4 @@
-package com.saif.print.core;
+package com.saif.print;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;

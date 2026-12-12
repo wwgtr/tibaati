@@ -123,7 +123,7 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     /** For each page of the content, whether it is to be printed. */
     val selected = mutableStateListOf<Boolean>()
     var viewer by mutableIntStateOf(-1)
-    val original = com.saif.print.Signature.original(context)
+    val original = com.saif.print.AppSignature.original(context)
     private val welcomeState = mutableStateOf(
         !context.getSharedPreferences("print", android.content.Context.MODE_PRIVATE).getBoolean("welcomed", false)
     )

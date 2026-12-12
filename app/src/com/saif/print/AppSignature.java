@@ -3,7 +3,6 @@ package com.saif.print;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.Signature;
 import android.os.Build;
 
 import java.security.MessageDigest;
@@ -15,7 +14,7 @@ import java.security.NoSuchAlgorithmException;
  * can be told apart from the original. This only reads the certificate already on the device;
  * it does not hide the app, inspect other apps, or resist a debugger — none of that is here.
  */
-public final class Signature {
+public final class AppSignature {
     private Signature() { }
 
     /** Baked in after the first signed build; "" until then, which always passes. */

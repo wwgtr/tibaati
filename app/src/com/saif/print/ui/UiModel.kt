@@ -126,7 +126,7 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     val selected = mutableStateListOf<Boolean>()
     var viewer by mutableIntStateOf(-1)
     val original = com.saif.print.AppSignature.original(context)
-    val version: String = try {
+    val appVersion: String = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
     } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
         "1.0"

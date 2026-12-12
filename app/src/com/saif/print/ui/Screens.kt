@@ -167,7 +167,7 @@ fun AboutScreen(model: UiModel, backdrop: Backdrop) {
             Modifier.fillMaxWidth()) { model.actions.openChannel() }
         Pair {
             Tile(model, backdrop, R.drawable.ic_share, "شارك التطبيق", "مع من يحتاجه", Modifier.weight(1f)) { model.actions.shareApp() }
-            Tile(model, backdrop, R.drawable.ic_about, "الإصدار", model.version, Modifier.weight(1f)) { }
+            Tile(model, backdrop, R.drawable.ic_about, "الإصدار", model.appVersion, Modifier.weight(1f)) { }
         }
     }
 }

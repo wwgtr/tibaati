@@ -32,7 +32,7 @@ import com.saif.print.R
 
 /** Shown once, the first time the app opens. */
 @Composable
-fun WelcomeDialog(backdrop: Backdrop, onDismiss: () -> Unit, onOpenChannel: () -> Unit) {
+fun WelcomeDialog(backdrop: Backdrop, original: Boolean, onDismiss: () -> Unit, onOpenChannel: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
@@ -71,6 +71,9 @@ fun WelcomeDialog(backdrop: Backdrop, onDismiss: () -> Unit, onOpenChannel: () -
                 "اطبع من هاتفك عبر Wi-Fi أو USB أو بلوتوث، وامسح واسحب القطرة لأوامر سريعة.",
                 15, Dim, center = true
             )
+            if (!original) {
+                Label("هذه نسخة مُعدَّلة من التطبيق، وليست من إصدار المطوّر الأصلي.", 12, Color(0xFFFFCC66), center = true)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlatButton("لاحقاً", false, Modifier.weight(1f), onDismiss)
                 FlatButton("ابدأ", true, Modifier.weight(1f), onDismiss)

@@ -184,7 +184,7 @@ private fun App(model: UiModel) {
 
         if (model.controlCenter) ControlCenter(model, all)
         if (model.viewer >= 0 && model.selected.isNotEmpty()) Viewer(model)
-        if (model.showWelcome) WelcomeDialog(all, { model.showWelcome = false }, {})
+        if (model.showWelcome) WelcomeDialog(all, model.original, { model.showWelcome = false }, {})
         model.sheets.lastOrNull()?.let { SheetDialog(model, it, all) }
     }
 }

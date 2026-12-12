@@ -27,7 +27,13 @@ android {
         }
     }
     buildTypes {
-        release { signingConfig signingConfigs.app }
+        release {
+            signingConfig signingConfigs.app
+            // Shrinks and renames classes/methods, so a decompiled copy is far harder to read or alter.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
     }
     sourceSets {
         main {

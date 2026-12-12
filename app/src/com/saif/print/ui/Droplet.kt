@@ -75,7 +75,7 @@ half4 main(float2 coord) {
     float bend = (1.0 - depth) * (1.0 - depth);
     float away = length(coord - touch);
     float ripple = energy * sin(away * 25.0 / r - time * 14.0) * exp(-away / r);
-    float2 q = c + (coord - c) * 0.88 - n * bend * r * 0.5 + (coord - touch) / (away + 1.0) * ripple * r * 0.11;
+    float2 q = c + (coord - c) * 0.88 - n * bend * r * 0.5 + (coord - touch) / (away + 1.0) * ripple * r * 0.075;
     half3 color = content.eval(q).rgb;
     color = mix(color, half3(0.45, 0.70, 1.0), 0.12 + 0.10 * bend);
     float light = dot(n, float2(-0.6, -0.8));

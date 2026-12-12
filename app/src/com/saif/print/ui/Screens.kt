@@ -70,7 +70,6 @@ import com.saif.print.R
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** One tab's page: a column that scrolls under the bars. */
@@ -141,12 +140,12 @@ fun ContentScreen(model: UiModel, backdrop: Backdrop) {
 
 @Composable
 fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
-    val look = model.look
-    val o = model.options
     // Recorded so that the magnifier and the page counter can bend the pages under them.
     Box(Modifier.fillMaxSize().layerBackdrop(content)) {
         Page(230) {
-            Heading("المعاينة", model.status, backdrop, look)
+            Heading("المعاينة", model.status, backdrop, model.look)
+            PageStrip(model, backdrop)
+            if (model.pages.isNotEmpty()) Label("هكذا ستخرج الورقة", 15, bold = true)
             for (page in model.pages) {
                 val image = remember(page) { page.asImageBitmap() }
                 Image(
@@ -155,42 +154,7 @@ fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
                     contentScale = ContentScale.Fit
                 )
             }
-            GlassCard(backdrop, look) { card ->
-                Label("عدد النسخ: " + model.copies, 16, bold = true)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlatButton("−", false) { model.changeCopies(model.copies - 1) }
-                    val value = remember { { model.copies.toFloat() } }
-                    LiquidSlider(value, { model.changeCopies(it.roundToInt()) }, 1f..99f, 0.01f, card, Modifier.weight(1f))
-                    FlatButton("+", false) { model.changeCopies(model.copies + 1) }
-                }
-                Input("الصفحات (فارغ = الكل)، مثال: 1-3,5", model.range, KeyboardType.Text, false) {
-                    model.range = it; model.actions.refresh()
-                }
-                FlatButton("صفحات بكل ورقة: " + model.perSheet, false, Modifier.fillMaxWidth()) {
-                    model.perSheet = if (model.perSheet == 4) 1 else model.perSheet * 2
-                    o.perSheet = model.perSheet; model.actions.refresh()
-                }
-                FlatButton("أي الصفحات: " + listOf("الكل", "الفردية", "الزوجية")[model.parity], false, Modifier.fillMaxWidth()) {
-                    model.parity = (model.parity + 1) % 3
-                    o.parity = model.parity; model.actions.refresh()
-                }
-                ToggleRow("ترتيب معكوس", model.reverse, card) { model.reverse = it; o.reverse = it; model.actions.refresh() }
-                ToggleRow("ترقيم الأوراق", model.numbers, card) { model.numbers = it; o.numbers = it; model.actions.refresh() }
-                Input("علامة مائية (اختياري)", model.watermark, KeyboardType.Text, false) {
-                    model.watermark = it.take(40); o.watermark = model.watermark.trim(); model.actions.refresh()
-                }
-                ToggleRow("أبيض وأسود (Wi-Fi)", model.gray, card) { model.gray = it; o.gray = it }
-                ToggleRow("على الوجهين", model.duplex, card) { model.duplex = it; o.duplex = it }
-                ToggleRow("ملء الورقة مع قص الأطراف", model.fill, card) { model.fill = it; o.fill = it }
-                ToggleRow("ورق Letter بدل A4", model.letter, card) { model.letter = it; o.letter = it }
-                ToggleRow("تحسين الصور (حرارية)", model.dither, card) { model.dither = it; o.dither = it }
-                ToggleRow("قص الورق بعد الإيصال", model.cut, card) { model.cut = it; o.cut = it }
-                ToggleRow("عدسة مكبرة", model.magnifier, card) { model.magnifier = it }
-                FlatButton("مقاس الورق وجودة الطباعة", false, Modifier.fillMaxWidth()) { model.actions.paperOptions() }
-                FlatButton("حفظ PDF", false, Modifier.fillMaxWidth()) { model.actions.savePdf() }
-                FlatButton("تدوير 90 درجة", false, Modifier.fillMaxWidth()) { model.actions.rotate() }
-                FlatButton("لوحة التحكم السريعة", false, Modifier.fillMaxWidth()) { model.controlCenter = true }
-            }
+            PrintSettings(model, backdrop)
         }
     }
 }

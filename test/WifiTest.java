@@ -99,6 +99,24 @@ public class WifiTest {
         float[] a5 = Select.size("iso_a5_148x210mm"), letter = Select.size("na_letter_8.5x11in");
         check(a5[0] == 148 && Math.abs(letter[1] - 279.4f) < 0.01f && Select.size("auto") == null, "media");
 
+        check(Plan.grid(6)[0] == 3 && Plan.grid(2)[2] == 1, "grid");
+        List<int[]> book = Plan.booklet(5, false);
+        check(book.size() == 4 && book.get(0)[0] == -1 && book.get(0)[1] == 0 && book.get(1)[0] == 1 && book.get(1)[1] == -1
+                && book.get(3)[0] == 3 && book.get(3)[1] == 4, "booklet");
+        check(Plan.booklet(4, true).get(0)[0] == 0 && Plan.booklet(4, true).get(0)[1] == 3, "arabic booklet");
+        check(Plan.copies(List.of(0, 1), 2, true).equals(List.of(0, 1, 0, 1))
+                && Plan.copies(List.of(0, 1), 2, false).equals(List.of(0, 0, 1, 1)), "copies");
+        check(Plan.faces(List.of(5, 6, 7), 1).equals(List.of(5, 7)) && Plan.faces(List.of(5, 6, 7), 2).equals(List.of(6)), "faces");
+        check(Plan.natural(List.of(0, 1), 2) && !Plan.natural(List.of(1, 0), 2), "natural");
+
+        Ipp.Request col = new Ipp.Request(Ipp.PRINT_JOB, "ipp://x/ipp/print");
+        col.group(2);
+        col.mediaCol(21000, 29700, "photographic", null);
+        col.string(0x44, "sides", "one-sided");
+        Ipp.Response back = Ipp.parse(new ByteArrayInputStream(col.finish()));
+        check(back.all("sides").equals(List.of("one-sided")) && back.all("media-col").contains("photographic")
+                && back.all("media-col").contains("29700"), "media-col");
+
         s.stop(0);
         System.out.println("wifi passed " + passed);
         System.exit(0);

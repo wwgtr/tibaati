@@ -14,6 +14,7 @@ import android.graphics.pdf.PdfDocument;
 import com.saif.print.core.DriverlessRaster;
 import com.saif.print.core.Encoders;
 import com.saif.print.core.Ipp;
+import com.saif.print.core.Plan;
 import com.saif.print.core.Raster;
 import com.saif.print.core.Select;
 
@@ -26,12 +27,53 @@ import java.util.List;
 /** Turns pages and the chosen options into what the printer takes, and sends it. */
 public final class Job {
     public static final class Options {
-        public int copies = 1, rotate = 0;
-        public boolean gray, duplex, fill, dither = true, letter, cut = true;
-        public int perSheet = 1, parity, quality;
-        public boolean reverse, numbers;
-        public String watermark = "", media = "";
+        public int copies = 1, rotate, quality, finishing, faces;
+        /** 0 colour, 1 grey, 2 black and white. */
+        public int color;
+        /** 0 follows the page, 1 upright, 2 sideways. */
+        public int orientation;
+        public int perSheet = 1, poster = 1, scale = 100, margin, brightness, contrast, saturation;
+        public boolean duplex, shortEdge, fill, dither = true, letter, cut = true, collate = true;
+        public boolean reverse, numbers, stamp, mirror, negative, border, booklet, rtl = true;
+        public String watermark = "", header = "", media = "", mediaType = "", tray = "", bin = "";
         public final List<Integer> pages = new ArrayList<>();
+
+        /** The settings without the page list, one "name=value" a line, for keeping. */
+        public String save() {
+            StringBuilder b = new StringBuilder();
+            for (java.lang.reflect.Field f : Options.class.getFields()) {
+                if (f.getName().equals("pages")) continue;
+                try {
+                    b.append(f.getName()).append('=').append(String.valueOf(f.get(this)).replace('\n', ' ')).append('\n');
+                } catch (IllegalAccessException impossible) {
+                    throw new AssertionError(impossible);
+                }
+            }
+            return b.toString();
+        }
+
+        public void load(String saved) {
+            for (String line : saved.split("\n")) {
+                int at = line.indexOf('=');
+                if (at < 1) continue;
+                try {
+                    java.lang.reflect.Field f = Options.class.getField(line.substring(0, at));
+                    String v = line.substring(at + 1);
+                    if (f.getType() == int.class) f.setInt(this, Integer.parseInt(v));
+                    else if (f.getType() == boolean.class) f.setBoolean(this, Boolean.parseBoolean(v));
+                    else if (f.getType() == String.class) f.set(this, v);
+                } catch (ReflectiveOperationException | NumberFormatException old) {
+                    // A setting from another version.
+                }
+            }
+        }
+
+        public Options copy() {
+            Options o = new Options();
+            o.load(save());
+            o.pages.addAll(pages);
+            return o;
+        }
     }
 
     private final Context context;
@@ -107,7 +149,7 @@ public final class Job {
         float scale = o.fill ? Math.max(sx, sy) : Math.min(sx, sy);
         float dw = page.getWidth() * scale, dh = page.getHeight() * scale;
         Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
-        if (o.gray) {
+        if (o.color > 0) {
             ColorMatrix m = new ColorMatrix();
             m.setSaturation(0);
             paint.setColorFilter(new ColorMatrixColorFilter(m));
@@ -180,8 +222,8 @@ public final class Job {
     private void ipp() throws IOException {
         Ipp.Response cap = capabilities();
         String formats = "document-format-supported";
-        boolean plainPdf = pages.pdf != null && o.pages.size() == pages.count() && o.rotate == 0 && !o.fill && !o.gray
-                && !o.reverse && o.media.isEmpty();
+        boolean plainPdf = pages.pdf != null && Plan.natural(o.pages, pages.count()) && o.rotate == 0 && !o.fill
+                && o.color == 0 && o.media.isEmpty();
         if (cap.supports(formats, "application/pdf")) {
             byte[] data;
             if (plainPdf) {
@@ -225,23 +267,23 @@ public final class Job {
                     for (String d : v.substring(2).split("-"))
                         if (dpi == 0 || Integer.parseInt(d) == 300) dpi = Integer.parseInt(d);
             }
-            color = srgb && !o.gray;
+            color = srgb && o.color == 0;
         } else {
             for (String v : cap.all("pwg-raster-document-resolution-supported")) {
                 int d = Integer.parseInt(v.split("x")[0]);
                 if (dpi == 0 || d == 300) dpi = d;
             }
             List<String> types = cap.all("pwg-raster-document-type-supported");
-            color = types.contains("srgb_8") && (!o.gray || !types.contains("sgray_8"));
+            color = types.contains("srgb_8") && (o.color == 0 || !types.contains("sgray_8"));
         }
         if (dpi == 0) dpi = 300;
         if (dpi > 600) throw new IOException("دقة هذه الطابعة أعلى مما يدعمه التطبيق");
-        boolean duplex = o.duplex && cap.supports("sides-supported", "two-sided-long-edge");
+        boolean duplex = o.duplex && cap.supports("sides-supported", sides());
         String back = cap.all("pwg-raster-document-sheet-back").toString();
-        boolean turnBack = duplex && !urf && back.contains("rotated");
+        boolean turnBack = duplex && !urf && back.contains(o.shortEdge ? "manual-tumble" : "rotated");
         int[] s = paper(dpi);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        DriverlessRaster writer = new DriverlessRaster(bytes, urf, color, duplex, dpi, o.pages.size());
+        DriverlessRaster writer = new DriverlessRaster(bytes, urf, color, duplex, o.shortEdge, dpi, o.pages.size());
         for (int i = 0; i < o.pages.size(); i++) {
             Bitmap b = sheet(o.pages.get(i), s[0], s[1], dpi / 6);
             if (turnBack && i % 2 == 1) {
@@ -253,6 +295,10 @@ public final class Job {
             if (bytes.size() > 60_000_000) throw new IOException("المستند كبير. اطبع صفحات أقل في كل مرة");
         }
         submit(cap, urf ? "image/urf" : "image/pwg-raster", bytes.toByteArray(), o.copies);
+    }
+
+    private String sides() {
+        return o.shortEdge ? "two-sided-short-edge" : "two-sided-long-edge";
     }
 
     private String media() {
@@ -274,13 +320,23 @@ public final class Job {
             r.string(0x49, "document-format", format);
             r.group(0x02);
             if (jobs == 1 && copies > 1) r.integer(0x21, "copies", copies);
-            if (o.duplex && cap.supports("sides-supported", "two-sided-long-edge"))
-                r.string(0x44, "sides", "two-sided-long-edge");
-            if (o.gray && cap.supports("print-color-mode-supported", "monochrome"))
-                r.string(0x44, "print-color-mode", "monochrome");
-            if (cap.supports("media-supported", media())) r.string(0x44, "media", media());
+            if (o.duplex && cap.supports("sides-supported", sides())) r.string(0x44, "sides", sides());
+            String mode = o.color > 0 ? "monochrome" : "color";
+            if (cap.supports("print-color-mode-supported", mode)) r.string(0x44, "print-color-mode", mode);
+            boolean type = !o.mediaType.isEmpty() && cap.supports("media-type-supported", o.mediaType);
+            boolean tray = !o.tray.isEmpty() && cap.supports("media-source-supported", o.tray);
+            if (type || tray) {
+                // A paper type or tray can only be asked for inside a media-col, with the size.
+                float[] mm = Select.size(media());
+                r.mediaCol(Math.round(mm[0] * 100), Math.round(mm[1] * 100), type ? o.mediaType : null, tray ? o.tray : null);
+            } else if (cap.supports("media-supported", media())) {
+                r.string(0x44, "media", media());
+            }
             if (o.quality > 0 && cap.supports("print-quality-supported", String.valueOf(o.quality)))
                 r.integer(0x23, "print-quality", o.quality);
+            if (!o.bin.isEmpty() && cap.supports("output-bin-supported", o.bin)) r.string(0x44, "output-bin", o.bin);
+            if (o.finishing > 0 && cap.supports("finishings-supported", String.valueOf(o.finishing)))
+                r.integer(0x23, "finishings", o.finishing);
             Ipp.Response answer = Ipp.send(url, r.finish(), data);
             if (!answer.ok())
                 throw new IOException("رفضت الطابعة المهمة (IPP " + Integer.toHexString(answer.status) + ") "

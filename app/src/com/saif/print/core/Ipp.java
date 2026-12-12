@@ -70,6 +70,31 @@ public final class Ipp {
             out.writeInt(value);
         }
 
+        /** Paper size in hundredths of a millimetre with, where given, its type and tray. */
+        public void mediaCol(int width, int height, String type, String source) throws IOException {
+            head(0x34, "media-col", 0);
+            member("media-size");
+            head(0x34, "", 0);
+            member("x-dimension");
+            integer(0x21, "", width);
+            member("y-dimension");
+            integer(0x21, "", height);
+            head(0x37, "", 0);
+            if (type != null) {
+                member("media-type");
+                string(0x44, "", type);
+            }
+            if (source != null) {
+                member("media-source");
+                string(0x44, "", source);
+            }
+            head(0x37, "", 0);
+        }
+
+        private void member(String name) throws IOException {
+            string(0x4A, "", name);
+        }
+
         public void range(String name, int from, int to) throws IOException {
             head(0x33, name, 8);
             out.writeInt(from);

@@ -46,6 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
@@ -114,9 +119,10 @@ private fun App(model: UiModel) {
     // What the floating glass bends: the wallpaper with the screen on it.
     val all = rememberCombinedBackdrop(wall, screens)
 
-    BackHandler(model.sheets.isNotEmpty() || model.controlCenter || model.tab != 0) {
+    BackHandler(model.sheets.isNotEmpty() || model.viewer >= 0 || model.controlCenter || model.tab != 0) {
         when {
             model.sheets.isNotEmpty() -> model.sheets.removeAt(model.sheets.lastIndex)
+            model.viewer >= 0 -> model.viewer = -1
             model.controlCenter -> model.controlCenter = false
             else -> model.tab = 0
         }
@@ -177,6 +183,7 @@ private fun App(model: UiModel) {
         }
 
         if (model.controlCenter) ControlCenter(model, all)
+        if (model.viewer >= 0 && model.selected.isNotEmpty()) Viewer(model)
         model.sheets.lastOrNull()?.let { SheetDialog(model, it, all) }
     }
 }
@@ -373,14 +380,14 @@ private fun ControlCenter(model: UiModel, backdrop: Backdrop) {
     LaunchedEffect(Unit) { enter.animateTo(1f, spring(0.5f, 300f, 0.001f)) }
 
     val uiSensor = rememberUISensor()
-    val o = model.options
+    val o = model.current()
     val items: List<Triple<String, Boolean, () -> Unit>> = listOf(
-        Triple("رمادي", model.gray, { model.gray = !model.gray; o.gray = model.gray }),
-        Triple("وجهين", model.duplex, { model.duplex = !model.duplex; o.duplex = model.duplex }),
-        Triple("ملء", model.fill, { model.fill = !model.fill; o.fill = model.fill }),
-        Triple("Letter", model.letter, { model.letter = !model.letter; o.letter = model.letter }),
-        Triple("تحسين", model.dither, { model.dither = !model.dither; o.dither = model.dither }),
-        Triple("قص", model.cut, { model.cut = !model.cut; o.cut = model.cut }),
+        Triple("رمادي", o.color == 1, { model.edit { color = if (color == 1) 0 else 1 } }),
+        Triple("وجهين", o.duplex, { model.edit { duplex = !duplex } }),
+        Triple("ملء", o.fill, { model.edit { fill = !fill } }),
+        Triple("2 بورقة", o.perSheet == 2, { model.edit { perSheet = if (perSheet == 2) 1 else 2 } }),
+        Triple("ترقيم", o.numbers, { model.edit { numbers = !numbers } }),
+        Triple("قص", o.cut, { model.edit { cut = !cut } }),
         Triple("تدوير", false, { model.actions.rotate() }),
         Triple("Wi-Fi", false, { model.controlCenter = false; model.actions.searchWifi() }),
         Triple("العدسة", model.magnifier, { model.magnifier = !model.magnifier })
@@ -434,6 +441,73 @@ private fun ControlCenter(model: UiModel, backdrop: Backdrop) {
                         ) { Label(name, 14, bold = true, center = true) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** One page large: swipe between pages, pinch to look closer, and tick it for printing. */
+@Composable
+private fun Viewer(model: UiModel) {
+    val count = model.selected.size
+    val pager = rememberPagerState(initialPage = model.viewer.coerceIn(0, count - 1)) { model.selected.size }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xF20B0E24))
+            .clickable(interactionSource = null, indication = null) {}
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("صفحة ${pager.currentPage + 1} من $count", 18, bold = true, modifier = Modifier.weight(1f))
+            FlatButton("إغلاق", false) { model.viewer = -1 }
+        }
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { index ->
+            val picture = rememberPage(model, index, 1400)
+            var zoom by remember { mutableStateOf(1f) }
+            var moved by remember { mutableStateOf(Offset.Zero) }
+            val gesture = rememberTransformableState { change, pan, _ ->
+                zoom = (zoom * change).coerceIn(1f, 6f)
+                moved = if (zoom == 1f) Offset.Zero else moved + pan * zoom
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .transformable(gesture, canPan = { zoom > 1f }),
+                contentAlignment = Alignment.Center
+            ) {
+                if (picture != null) {
+                    Image(
+                        picture, null,
+                        Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = moved.x
+                            translationY = moved.y
+                        },
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Label("جارٍ التحميل…", 15, Dim)
+                }
+            }
+        }
+        val current = pager.currentPage
+        val on = model.selected.getOrElse(current) { false }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlatButton(if (on) "✓ محددة للطباعة" else "غير محددة", on, Modifier.weight(1f)) {
+                if (current < count) {
+                    model.selected[current] = !on
+                    model.actions.refresh()
+                }
+            }
+            FlatButton("هذه الصفحة فقط", false, Modifier.weight(1f)) {
+                model.select { it == current }
+                model.viewer = -1
             }
         }
     }

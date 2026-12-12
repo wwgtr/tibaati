@@ -41,6 +41,10 @@ interface Actions {
     fun printerPage()
     fun testPage()
     fun paperOptions()
+    fun printerOptions()
+    fun savePreset()
+    fun loadPreset()
+    fun render(index: Int, width: Int): Bitmap?
     fun quick()
 }
 
@@ -105,15 +109,6 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     private val wallpaperFile = File(context.filesDir, "wallpaper")
     var wallpaper by mutableStateOf<ImageBitmap?>(load())
 
-    // The options live in Job.Options; these mirror them so the screen redraws.
-    var copies by mutableIntStateOf(options.copies)
-    var gray by mutableStateOf(options.gray)
-    var duplex by mutableStateOf(options.duplex)
-    var fill by mutableStateOf(options.fill)
-    var letter by mutableStateOf(options.letter)
-    var dither by mutableStateOf(options.dither)
-    var cut by mutableStateOf(options.cut)
-
     fun show(title: String, fields: List<Field>, choices: List<Choice>) {
         sheets.add(Sheet(title, fields, choices, emptyList(), emptyList()))
     }
@@ -122,20 +117,44 @@ class UiModel(private val context: Context, val options: Job.Options, val action
         sheets.add(Sheet(title, fields, choices, lines, bars))
     }
 
-    var perSheet by mutableIntStateOf(options.perSheet)
-    var parity by mutableIntStateOf(options.parity)
-    var reverse by mutableStateOf(options.reverse)
-    var numbers by mutableStateOf(options.numbers)
-    var watermark by mutableStateOf(options.watermark)
+    private var version by mutableIntStateOf(0)
+    var contentId by mutableIntStateOf(0)
+        private set
+    /** For each page of the content, whether it is to be printed. */
+    val selected = mutableStateListOf<Boolean>()
+    var viewer by mutableIntStateOf(-1)
+
+    /** The settings, read so that the screen redraws when they change. */
+    fun current(): Job.Options {
+        version
+        return options
+    }
+
+    fun edit(change: Job.Options.() -> Unit) {
+        options.change()
+        version++
+        actions.refresh()
+    }
+
+    fun content(count: Int) {
+        contentId++
+        viewer = -1
+        selected.clear()
+        repeat(count) { selected.add(true) }
+        range = ""
+        version++
+    }
+
+    fun chosen(): List<Int> = selected.indices.filter { selected[it] }
+
+    fun select(which: (Int) -> Boolean) {
+        for (i in selected.indices) selected[i] = which(i)
+        actions.refresh()
+    }
 
     fun press(sheet: Sheet, choice: Choice) {
         if (!choice.keepOpen) sheets.remove(sheet)
         choice.onClick.run()
-    }
-
-    fun changeCopies(value: Int) {
-        copies = value.coerceIn(1, 99)
-        options.copies = copies
     }
 
     fun setWallpaper(uri: Uri?) {

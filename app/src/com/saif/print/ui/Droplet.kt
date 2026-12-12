@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -109,7 +110,8 @@ fun Droplet(backdrop: Backdrop, onTap: () -> Unit) {
     Box(
         Modifier
             .zIndex(1f)
-            .offset { IntOffset(moved.x.roundToInt(), moved.y.roundToInt()) }
+            // Absolute: in a right-to-left screen a plain offset mirrors the drag.
+            .absoluteOffset { IntOffset(moved.x.roundToInt(), moved.y.roundToInt()) }
             .size(220.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {

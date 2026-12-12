@@ -11,11 +11,18 @@ import java.nio.charset.StandardCharsets;
  */
 public final class DriverlessRaster {
     private final DataOutputStream out;
-    private final boolean urf, color, duplex;
+    private final boolean urf, color, duplex, tumble;
     private final int dpi;
 
     public DriverlessRaster(OutputStream sink, boolean urf, boolean color, boolean duplex, int dpi,
                             int pages) throws IOException {
+        this(sink, urf, color, duplex, false, dpi, pages);
+    }
+
+    /** tumble: both sides turn on the short edge. */
+    public DriverlessRaster(OutputStream sink, boolean urf, boolean color, boolean duplex, boolean tumble, int dpi,
+                            int pages) throws IOException {
+        this.tumble = duplex && tumble;
         this.out = new DataOutputStream(sink);
         this.urf = urf;
         this.color = color;
@@ -96,7 +103,7 @@ public final class DriverlessRaster {
     private void urfHeader(Raster r) throws IOException {
         out.write(color ? 24 : 8);
         out.write(color ? 1 : 0);        // sRGB or sGray
-        out.write(duplex ? 3 : 1);
+        out.write(!duplex ? 1 : tumble ? 2 : 3);
         out.write(4);                    // normal quality
         out.writeLong(0);
         out.writeInt(r.width);
@@ -112,6 +119,7 @@ public final class DriverlessRaster {
         num(h, 272, duplex ? 1 : 0);
         num(h, 276, dpi);
         num(h, 280, dpi);
+        num(h, 368, tumble ? 1 : 0);
         num(h, 352, Math.round(r.width * 72f / dpi));
         num(h, 356, Math.round(r.height * 72f / dpi));
         num(h, 372, r.width);

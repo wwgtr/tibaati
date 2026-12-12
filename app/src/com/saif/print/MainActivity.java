@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.ComposeView;
 
 import com.saif.print.core.Escl;
 import com.saif.print.core.Office;
+import com.saif.print.core.Plan;
 import com.saif.print.core.Select;
 import com.saif.print.core.Wifi;
 import com.saif.print.core.Presets;
@@ -332,53 +333,63 @@ public final class MainActivity extends ComponentActivity implements Actions {
             pages = p;
             if (old != null) worker.execute(old::close);
             options.rotate = 0;
+            ui.content(p.count());
             ui.setTab(PREVIEW);
             showPreview();
         });
     }
 
-    /** The pages to print as they are chosen and laid out now, or null if the range is unreadable. */
-    private Pages prepare(List<Integer> into) {
-        List<Integer> chosen = Select.pages(ui.getRange(), pages.count(), options.parity, options.reverse);
-        into.clear();
+    /** The paper in millimetres, or null on a receipt roll. */
+    private float[] paper(Job.Options o) {
+        if (printer.thermal()) return null;
+        if (printer.label()) return new float[] {printer.labelW, printer.labelH};
+        float[] chosen = Select.size(o.media);
+        if (chosen != null) return chosen;
+        return o.letter ? new float[] {215.9f, 279.4f} : new float[] {210, 297};
+    }
+
+    /** The job's pages and settings as chosen now, or null if no page is chosen. */
+    private Pages prepare(Job.Options job, boolean forScreen) {
+        List<Integer> chosen = new ArrayList<>(ui.chosen());
         if (chosen.isEmpty()) return null;
-        int perSheet = printer.thermal() || printer.label() ? 1 : options.perSheet;
-        if (perSheet == 1 && options.watermark.isEmpty() && !options.numbers) {
-            into.addAll(chosen);
+        if (job.reverse) Collections.reverse(chosen);
+        float[] paper = paper(job);
+        job.pages.clear();
+        boolean laid = !Layout.plain(job) || (paper != null && pages.pdf == null) || (paper != null && job.booklet);
+        if (!laid) {
+            job.pages.addAll(chosen);
             return pages;
         }
-        Pages laid = Layout.compose(pages, chosen, perSheet, options.watermark, options.numbers);
-        for (int i = 0; i < laid.count(); i++) into.add(i);
-        return laid;
+        Pages sheets = Layout.compose(pages, chosen, job, paper, forScreen);
+        for (int i = 0; i < sheets.count(); i++) job.pages.add(i);
+        // Drawn into the sheets already.
+        job.rotate = 0;
+        job.fill = false;
+        return sheets;
     }
 
     @Override
     public void refresh() {
         main.removeCallbacks(redraw);
-        main.postDelayed(redraw, 400);
+        main.postDelayed(redraw, 350);
     }
 
     private void showPreview() {
         if (pages == null) return;
         ui.getPages().clear();
-        final List<Integer> sheets = new ArrayList<>();
-        final Pages shown = prepare(sheets);
+        final Job.Options job = options.copy();
+        final Pages shown = prepare(job, true);
         if (shown == null) {
-            ui.setStatus("أرقام الصفحات غير صحيحة");
+            ui.setStatus("لم تحدد أي صفحة للطباعة");
             return;
         }
-        ui.setStatus("الصفحات: " + pages.count() + " · الأوراق المطبوعة: " + sheets.size());
-        final int turn = options.rotate, mine = ++drawing;
+        final List<Integer> sheets = Plan.faces(job.pages, job.faces);
+        ui.setStatus("الصفحات المحددة: " + ui.chosen().size() + " · أوجه الورق: " + sheets.size());
+        final int mine = ++drawing;
         worker.execute(() -> {
-            for (int i = 0; i < Math.min(sheets.size(), 10); i++) {
+            for (int i = 0; i < Math.min(sheets.size(), 6); i++) {
                 try {
-                    Bitmap b = shown.page(sheets.get(i), 700);
-                    if (turn != 0) {
-                        android.graphics.Matrix m = new android.graphics.Matrix();
-                        m.postRotate(turn);
-                        b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
-                    }
-                    Bitmap picture = b;
+                    Bitmap picture = shown.page(sheets.get(i), 700);
                     main.post(() -> {
                         if (mine == drawing) ui.getPages().add(picture);
                     });
@@ -388,6 +399,19 @@ public final class MainActivity extends ComponentActivity implements Actions {
                 }
             }
         });
+    }
+
+    /** One source page for the thumbnails and the viewer; null if it cannot be drawn. Any thread. */
+    @Override
+    public Bitmap render(int index, int width) {
+        Pages p = pages;
+        if (p == null || index >= p.count()) return null;
+        try {
+            Bitmap b = p.page(index, width);
+            return b;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
     }
 
     // ---- printing ----
@@ -403,14 +427,32 @@ public final class MainActivity extends ComponentActivity implements Actions {
             return;
         }
         if (ui.getBusy()) return;
-        final Pages ready = prepare(options.pages);
+        final Job.Options o = options.copy();
+        // Pages in booklet order only make a booklet printed on both sides.
+        if (o.booklet) {
+            o.duplex = true;
+            o.shortEdge = true;
+        }
+        final Pages ready = prepare(o, false);
         if (ready == null) {
-            say("أرقام الصفحات غير صحيحة");
+            say("حدد صفحة واحدة على الأقل");
             return;
         }
-        final Job job = new Job(this, printer, ready, options);
+        List<Integer> list = Plan.faces(o.pages, o.faces);
+        // The app repeats the pages where the printer cannot, or cannot in the order asked.
+        if (!system && o.copies > 1 && (!printer.language.equals("IPP") || (!o.collate && !o.duplex))) {
+            list = Plan.copies(list, o.copies, o.collate);
+            o.copies = 1;
+        }
+        o.pages.clear();
+        o.pages.addAll(list);
+        if (list.isEmpty()) {
+            say("لا توجد أوجه للطباعة بهذا الاختيار");
+            return;
+        }
+        final Job job = new Job(this, printer, ready, o);
         if (system) {
-            SystemPrint.print(this, job, options.pages.size(), () -> { });
+            SystemPrint.print(this, job, o.pages.size(), () -> { });
             return;
         }
         setBusy(true);
@@ -441,12 +483,13 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     private void writePdfTo(Uri uri) {
         if (pages == null) return;
-        final Pages ready = prepare(options.pages);
+        final Job.Options o = options.copy();
+        final Pages ready = prepare(o, false);
         if (ready == null) {
-            say("أرقام الصفحات غير صحيحة");
+            say("حدد صفحة واحدة على الأقل");
             return;
         }
-        final Job job = new Job(this, printer, ready, options);
+        final Job job = new Job(this, printer, ready, o);
         worker.execute(() -> {
             try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IOException("تعذر الحفظ");
@@ -915,28 +958,93 @@ public final class MainActivity extends ComponentActivity implements Actions {
         List<String> media = new ArrayList<>();
         for (String m : supported) if (!m.startsWith("custom_") && Select.size(m) != null) media.add(m);
         if (media.isEmpty()) {
-            Collections.addAll(media, "iso_a4_210x297mm", "iso_a5_148x210mm", "iso_a6_105x148mm",
-                    "na_letter_8.5x11in", "na_legal_8.5x14in", "na_index-4x6_4x6in");
+            Collections.addAll(media, "iso_a4_210x297mm", "iso_a3_297x420mm", "iso_a5_148x210mm", "iso_a6_105x148mm",
+                    "iso_b5_176x250mm", "na_letter_8.5x11in", "na_legal_8.5x14in", "na_index-4x6_4x6in", "na_5x7_5x7in",
+                    "iso_dl_110x220mm");
         }
         List<Choice> choices = new ArrayList<>();
-        Choice[] quality = new Choice[1];
-        String[] words = {"تلقائية", "مسودة", "عادية", "عالية"};
-        quality[0] = new Choice("الجودة: " + words[options.quality == 0 ? 0 : options.quality - 2], false, true, () -> {
-            options.quality = options.quality == 0 ? 3 : options.quality == 5 ? 0 : options.quality + 1;
-            quality[0].setLabel("الجودة: " + words[options.quality == 0 ? 0 : options.quality - 2]);
-        });
-        choices.add(quality[0]);
         for (String m : media) {
             float[] mm = Select.size(m);
             String name = m.split("_").length > 2 ? m.split("_")[1].toUpperCase() : m;
             choices.add(new Choice((m.equals(options.media) ? "✓ " : "") + name + " · " + Math.round(mm[0]) + "×"
-                    + Math.round(mm[1]) + " مم", false, false, () -> {
-                options.media = m;
-                refresh();
-            }));
+                    + Math.round(mm[1]) + " مم", false, false, () -> ui.edit(o -> {
+                o.media = m;
+                return kotlin.Unit.INSTANCE;
+            })));
         }
-        ui.show("المقاس والجودة", Collections.emptyList(), choices,
-                Collections.singletonList("الجودة لطابعات IPP فقط"), Collections.emptyList());
+        ui.show("مقاس الورق", Collections.emptyList(), choices);
+    }
+
+    /** What only the printer itself can offer: paper type, tray, output, stapling. */
+    @Override
+    public void printerOptions() {
+        if (!onWifi()) return;
+        final Printer p = printer;
+        ask("جارٍ قراءة إمكانيات الطابعة…", () -> connect(p).about, about -> {
+            List<Choice> choices = new ArrayList<>();
+            offer(choices, "نوع الورق", about.all("media-type-supported"), v -> options.mediaType = v, () -> options.mediaType);
+            offer(choices, "درج السحب", about.all("media-source-supported"), v -> options.tray = v, () -> options.tray);
+            offer(choices, "درج الإخراج", about.all("output-bin-supported"), v -> options.bin = v, () -> options.bin);
+            if (about.supports("finishings-supported", "4")) finishing(choices, "تدبيس", 4);
+            if (about.supports("finishings-supported", "5")) finishing(choices, "تثقيب", 5);
+            List<String> lines = new ArrayList<>();
+            lines.add("الوجهان: " + (about.supports("sides-supported", "two-sided-long-edge") ? "تدعمه" : "لا تدعمه، استخدم الوجهين يدوياً"));
+            lines.add("الألوان: " + (about.supports("print-color-mode-supported", "color") ? "ملونة" : "أحادية"));
+            if (choices.isEmpty()) lines.add("لا تعلن الطابعة خيارات إضافية");
+            choices.add(close("تم"));
+            ui.show("خيارات الطابعة", Collections.emptyList(), choices, lines, Collections.emptyList());
+        });
+    }
+
+    private void offer(List<Choice> to, String title, List<String> values,
+                       java.util.function.Consumer<String> set, java.util.function.Supplier<String> get) {
+        if (values.isEmpty()) return;
+        Choice[] c = new Choice[1];
+        c[0] = new Choice(title + ": " + (get.get().isEmpty() ? "تلقائي" : get.get()), false, true, () -> {
+            List<String> names = new ArrayList<>();
+            names.add("تلقائي");
+            names.addAll(values);
+            choose(title, names, i -> {
+                set.accept(i == 0 ? "" : values.get(i - 1));
+                c[0].setLabel(title + ": " + names.get(i));
+            });
+        });
+        to.add(c[0]);
+    }
+
+    private void finishing(List<Choice> to, String name, int value) {
+        to.add(new Choice((options.finishing == value ? "✓ " : "") + name, false, false, () ->
+                options.finishing = options.finishing == value ? 0 : value));
+    }
+
+    // ---- kept settings ----
+
+    @Override
+    public void savePreset() {
+        Field name = new Field("اسم الإعداد، مثل: صور ملونة", "", Field.LINE);
+        ui.show("حفظ الإعدادات الحالية", Collections.singletonList(name), Collections.singletonList(
+                new Choice("حفظ", true, false, () -> {
+                    String n = name.getText().trim();
+                    if (n.isEmpty()) return;
+                    getSharedPreferences("presets", MODE_PRIVATE).edit().putString(n, options.save()).apply();
+                    say("حُفظ «" + n + "»");
+                })));
+    }
+
+    @Override
+    public void loadPreset() {
+        android.content.SharedPreferences kept = getSharedPreferences("presets", MODE_PRIVATE);
+        List<Choice> choices = new ArrayList<>();
+        for (String n : new java.util.TreeSet<>(kept.getAll().keySet())) {
+            choices.add(new Choice(n, false, false, () -> ui.edit(o -> {
+                o.load(kept.getString(n, ""));
+                return kotlin.Unit.INSTANCE;
+            })));
+            choices.add(new Choice("حذف «" + n + "»", false, false, () -> kept.edit().remove(n).apply()));
+        }
+        ui.show("الإعدادات المحفوظة", Collections.emptyList(), choices,
+                Collections.singletonList(choices.isEmpty() ? "لا توجد إعدادات محفوظة" : "اختر إعداداً لتطبيقه"),
+                Collections.emptyList());
     }
 
     @Override

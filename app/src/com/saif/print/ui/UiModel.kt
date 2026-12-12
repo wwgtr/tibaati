@@ -123,9 +123,13 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     /** For each page of the content, whether it is to be printed. */
     val selected = mutableStateListOf<Boolean>()
     var viewer by mutableIntStateOf(-1)
-    var showWelcome by mutableStateOf(!context.getSharedPreferences("print", android.content.Context.MODE_PRIVATE).getBoolean("welcomed", false))
+    private val welcomeState = mutableStateOf(
+        !context.getSharedPreferences("print", android.content.Context.MODE_PRIVATE).getBoolean("welcomed", false)
+    )
+    var showWelcome: Boolean
+        get() = welcomeState.value
         set(value) {
-            field = value
+            welcomeState.value = value
             if (!value) context.getSharedPreferences("print", android.content.Context.MODE_PRIVATE).edit().putBoolean("welcomed", true).apply()
         }
 

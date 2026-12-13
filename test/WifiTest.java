@@ -138,6 +138,57 @@ public class WifiTest {
         Journal.clear();
         check(Journal.last(10).isEmpty(), "journal cleared");
 
+        // A PowerPoint file with one slide, a line of text and a picture.
+        ByteArrayOutputStream pptx = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(pptx)) {
+            String[][] parts = {
+                {"ppt/presentation.xml", "<p:presentation xmlns:p=\"p\" xmlns:r=\"r\"><p:sldIdLst><p:sldId r:id=\"rId2\"/></p:sldIdLst></p:presentation>"},
+                {"ppt/_rels/presentation.xml.rels", "<Relationships><Relationship Id=\"rId2\" Target=\"slides/slide1.xml\"/></Relationships>"},
+                {"ppt/slides/slide1.xml", "<p:sld xmlns:p=\"p\" xmlns:a=\"a\" xmlns:r=\"r\"><a:p><a:r><a:t>مرحبا </a:t></a:r><a:r><a:t>&lt;world&gt;</a:t></a:r></a:p><a:blip r:embed=\"rId5\"/></p:sld>"},
+                {"ppt/slides/_rels/slide1.xml.rels", "<Relationships><Relationship Id=\"rId5\" Target=\"../media/image1.png\"/></Relationships>"},
+                {"ppt/media/image1.png", "PNG"}};
+            for (String[] part : parts) {
+                z.putNextEntry(new java.util.zip.ZipEntry(part[0]));
+                z.write(part[1].getBytes("UTF-8"));
+            }
+        }
+        String slides = Office.pptx(new ByteArrayInputStream(pptx.toByteArray()));
+        check(slides.contains("مرحبا &lt;world&gt;") && slides.contains("data:image/png;base64,UE5H"), "pptx");
+
+        // LPD against a pretend print server that accepts everything.
+        java.net.ServerSocket lpd = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+        ByteArrayOutputStream got = new ByteArrayOutputStream();
+        Thread server = new Thread(() -> {
+            try (java.net.Socket c = lpd.accept()) {
+                InputStream in = c.getInputStream();
+                OutputStream out = c.getOutputStream();
+                // queue, control header, control, data header, data: five answers.
+                byte[] buf = new byte[4096];
+                int answers = 0;
+                while (answers < 5) {
+                    int n = in.read(buf);
+                    if (n < 0) break;
+                    got.write(buf, 0, n);
+                    String all = got.toString("ISO-8859-1");
+                    int want = all.contains("dfA") && all.endsWith("\u0000") && all.lastIndexOf("data!") > 0 ? 5
+                            : all.contains("\u0003") ? 4 : all.contains("Pandroid") && all.endsWith("\u0000") ? 3
+                            : all.contains("cfA") ? 2 : 1;
+                    while (answers < want) {
+                        out.write(0);
+                        answers++;
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        server.start();
+        Lpd.print("127.0.0.1", lpd.getLocalPort(), "PASSTHRU", "job", "data!".getBytes("US-ASCII"));
+        server.join(5000);
+        String lpdSent = got.toString("ISO-8859-1");
+        check(lpdSent.startsWith("\u0002PASSTHRU\n") && lpdSent.contains("ldfA") && lpdSent.contains("data!"), "lpd");
+        lpd.close();
+
         s.stop(0);
         System.out.println("wifi passed " + passed);
         System.exit(0);

@@ -25,6 +25,25 @@ final class Transports {
     private Transports() { }
 
     static void send(Context c, Printer p, byte[] data) throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        String where = p.connection + " " + p.address + (p.connection.equals(Printer.WIFI) ? ":" + p.port : "");
+        try {
+            sendNow(c, p, data);
+            com.saif.print.core.Journal.detail("أُرسل " + data.length + " بايت (" + p.language + ") إلى " + where
+                    + " خلال " + (System.nanoTime() - start) / 1_000_000 + " ms");
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            com.saif.print.core.Journal.detail("فشل الإرسال إلى " + where + " بعد "
+                    + (System.nanoTime() - start) / 1_000_000 + " ms: " + e);
+            throw e;
+        }
+    }
+
+    /** The LPD queue: the one the printer announced, else the usual name. */
+    static String queue(Printer p) {
+        return p.path.isEmpty() || p.path.contains("/") ? "lp" : p.path;
+    }
+
+    private static void sendNow(Context c, Printer p, byte[] data) throws IOException, InterruptedException {
         switch (p.connection) {
             case Printer.USB:
                 usb(c, p, data);
@@ -33,6 +52,10 @@ final class Transports {
                 bluetooth(c, p, data);
                 break;
             default:
+                if (p.port == 515) {
+                    com.saif.print.core.Lpd.print(p.address, 515, queue(p), "طباعتي", data);
+                    return;
+                }
                 try (Socket s = new Socket()) {
                     s.connect(new InetSocketAddress(p.address, p.port), 8000);
                     s.getOutputStream().write(data);
@@ -93,6 +116,8 @@ final class Transports {
             if (link == null) throw new IOException("تعذر فتح طابعة USB");
             try {
                 if (!link.claimInterface(f, true)) throw new IOException("طابعة USB مشغولة");
+                com.saif.print.core.Journal.detail(String.format("USB %04X:%04X واجهة %d صنف %d", d.getVendorId(),
+                        d.getProductId(), f.getId(), f.getInterfaceClass()));
                 UsbEndpoint out = bulkOut(f);
                 for (int at = 0; at < data.length; ) {
                     int n = link.bulkTransfer(out, data, at, Math.min(16384, data.length - at), 30000);

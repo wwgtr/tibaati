@@ -18,7 +18,7 @@ import java.util.Locale;
 
 /** What the app did and how it went, written down as it happens. Kept in two files that take turns. */
 public final class Journal {
-    private static final long MOST = 200_000;
+    private static final long MOST = 1_000_000;
     private static File file, older;
 
     private Journal() { }
@@ -34,6 +34,11 @@ public final class Journal {
 
     public static void note(String what) {
         write("• " + what);
+    }
+
+    /** A step inside the work above it: a request, an answer, a choice the app made. */
+    public static void detail(String what) {
+        write("   ↳ " + what);
     }
 
     public static void failed(String what, Throwable why) {
@@ -79,6 +84,20 @@ public final class Journal {
         if (out.size() > most) out = new ArrayList<>(out.subList(out.size() - most, out.size()));
         Collections.reverse(out);
         return out;
+    }
+
+    /** The whole journal, oldest first, as it is kept. */
+    public static synchronized String text() {
+        StringBuilder b = new StringBuilder();
+        for (File f : new File[] {older, file}) {
+            if (f == null || !f.exists()) continue;
+            try {
+                b.append(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            } catch (IOException unreadable) {
+                b.append("(تعذرت قراءة جزء من السجل)\n");
+            }
+        }
+        return b.toString();
     }
 
     public static synchronized void clear() {

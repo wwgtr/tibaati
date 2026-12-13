@@ -87,6 +87,22 @@ abstract class Pages implements AutoCloseable {
         return p;
     }
 
+    /** The same pages and, after the last, one white page: the back of an odd sheet. */
+    static Pages padded(final Pages source) {
+        return new Pages() {
+            @Override int count() {
+                return source.count() + 1;
+            }
+
+            @Override Bitmap page(int index, int width) throws IOException {
+                if (index < source.count()) return source.page(index, width);
+                Bitmap b = Bitmap.createBitmap(width, Math.round(width * 297f / 210), Bitmap.Config.ARGB_8888);
+                b.eraseColor(Color.WHITE);
+                return b;
+            }
+        };
+    }
+
     /** Pictures, one a page, read from files when drawn so that long documents fit in memory. */
     static Pages images(final List<File> files) {
         return new Pages() {

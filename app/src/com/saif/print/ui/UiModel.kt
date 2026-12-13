@@ -50,6 +50,9 @@ interface Actions {
     fun shareApp()
     fun quick()
     fun journal()
+    fun pickImages()
+    fun recentFiles()
+    fun printWeb(address: String)
 }
 
 class Field(val label: String, value: String, val kind: Int, val min: Int, val max: Int) {
@@ -111,6 +114,7 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     val sheets = mutableStateListOf<Sheet>()
     var controlCenter by mutableStateOf(false)
     var magnifier by mutableStateOf(false)
+    var browser by mutableStateOf(false)
     val look = Look(context)
     private val wallpaperFile = File(context.filesDir, "wallpaper")
     var wallpaper by mutableStateOf<ImageBitmap?>(load())

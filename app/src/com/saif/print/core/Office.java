@@ -19,7 +19,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * DOCX and XLSX as simple HTML: text, headings, tables and cells. Pictures, fonts and page
+ * DOCX, XLSX and PPTX as simple HTML: text, headings, tables and cells. Pictures, fonts and page
  * layout are not kept; a file that needs them is printed as PDF.
  */
 public final class Office {
@@ -126,6 +126,105 @@ public final class Office {
         return html.append("</body></html>").toString();
     }
 
+    /** One slide a page: its text in order, and its pictures. */
+    public static String pptx(InputStream in) throws IOException {
+        Map<String, byte[]> files = unzip(in, true);
+        List<String> slides = new ArrayList<>();
+        if (files.containsKey("ppt/presentation.xml")) {
+            Map<String, String> links = rels(files.get("ppt/_rels/presentation.xml.rels"));
+            NodeList ids = xml(files.get("ppt/presentation.xml")).getElementsByTagName("p:sldId");
+            for (int i = 0; i < ids.getLength(); i++) {
+                String target = links.get(((Element) ids.item(i)).getAttribute("r:id"));
+                if (target != null) slides.add(resolve("ppt/", target));
+            }
+        }
+        if (slides.isEmpty()) {
+            for (String name : files.keySet()) if (name.matches("ppt/slides/slide\\d+\\.xml")) slides.add(name);
+            slides.sort((a, b) -> Integer.compare(number(a), number(b)));
+        }
+        if (slides.isEmpty()) throw new IOException("not a PowerPoint file");
+        // A slide is exactly one A4 page of the 794-pixel-wide layout.
+        StringBuilder html = new StringBuilder("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
+                + "body{margin:0;font-family:sans-serif;background:#fff;color:#000}"
+                + ".slide{height:1123px;box-sizing:border-box;padding:40px;overflow:hidden;border-bottom:1px dashed #bbb}"
+                + ".n{color:#888;font-size:12px}p{margin:6px 0;font-size:18px}img{max-width:100%;max-height:520px;display:block;margin:8px auto}"
+                + "</style></head><body>");
+        int pictures = 0, n = 0;
+        for (String slide : slides) {
+            byte[] bytes = files.get(slide);
+            if (bytes == null) continue;
+            n++;
+            String dir = slide.substring(0, slide.lastIndexOf('/') + 1);
+            Map<String, String> links = rels(files.get(dir + "_rels/" + slide.substring(dir.length()) + ".rels"));
+            html.append("<div class=\"slide\"><div class=\"n\">").append(n).append("</div>");
+            NodeList all = xml(bytes).getElementsByTagName("*");
+            for (int i = 0; i < all.getLength(); i++) {
+                Element e = (Element) all.item(i);
+                if (e.getTagName().equals("a:p")) {
+                    NodeList t = e.getElementsByTagName("a:t");
+                    StringBuilder text = new StringBuilder();
+                    for (int k = 0; k < t.getLength(); k++) text.append(t.item(k).getTextContent());
+                    if (text.toString().trim().isEmpty()) continue;
+                    html.append("<p dir=\"auto\">");
+                    escape(text.toString(), html);
+                    html.append("</p>");
+                } else if (e.getTagName().equals("a:blip")) {
+                    String target = links.get(e.getAttribute("r:embed"));
+                    byte[] picture = target == null ? null : files.get(resolve(dir, target));
+                    String type = target == null ? null : imageType(target);
+                    if (picture == null || type == null || picture.length > 6_000_000 || (pictures += picture.length) > 24_000_000) continue;
+                    html.append("<img src=\"data:").append(type).append(";base64,")
+                            .append(java.util.Base64.getEncoder().encodeToString(picture)).append("\">");
+                }
+            }
+            html.append("</div>");
+        }
+        return html.append("</body></html>").toString();
+    }
+
+    private static int number(String name) {
+        String d = name.replaceAll("\\D", "");
+        return d.isEmpty() ? 0 : Integer.parseInt(d.length() > 6 ? d.substring(0, 6) : d);
+    }
+
+    private static String imageType(String name) {
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
+        if (n.endsWith(".gif")) return "image/gif";
+        if (n.endsWith(".webp")) return "image/webp";
+        if (n.endsWith(".bmp")) return "image/bmp";
+        if (n.endsWith(".svg")) return "image/svg+xml";
+        return null;
+    }
+
+    private static Map<String, String> rels(byte[] bytes) throws IOException {
+        Map<String, String> out = new java.util.HashMap<>();
+        if (bytes == null) return out;
+        NodeList r = xml(bytes).getElementsByTagName("Relationship");
+        for (int i = 0; i < r.getLength(); i++) {
+            Element e = (Element) r.item(i);
+            out.put(e.getAttribute("Id"), e.getAttribute("Target"));
+        }
+        return out;
+    }
+
+    /** A link relative to a folder of the package, as a full name inside it. */
+    static String resolve(String dir, String target) {
+        if (target.startsWith("/")) return target.substring(1);
+        List<String> parts = new ArrayList<>(java.util.Arrays.asList((dir + target).split("/")));
+        List<String> out = new ArrayList<>();
+        for (String p : parts) {
+            if (p.isEmpty() || p.equals(".")) continue;
+            if (p.equals("..")) {
+                if (!out.isEmpty()) out.remove(out.size() - 1);
+            } else {
+                out.add(p);
+            }
+        }
+        return String.join("/", out);
+    }
+
     /** "C7" is column 2; where there is no reference, the next one. */
     static int column(String ref, int fallback) {
         int n = 0;
@@ -160,12 +259,17 @@ public final class Office {
     }
 
     private static Map<String, byte[]> unzip(InputStream in) throws IOException {
+        return unzip(in, false);
+    }
+
+    private static Map<String, byte[]> unzip(InputStream in, boolean media) throws IOException {
         Map<String, byte[]> out = new TreeMap<>();
         int total = 0;
         try (ZipInputStream zip = new ZipInputStream(in)) {
             byte[] buf = new byte[8192];
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                if (!e.getName().endsWith(".xml")) continue;
+                String entry = e.getName();
+                if (!(entry.endsWith(".xml") || entry.endsWith(".rels") || (media && entry.contains("/media/")))) continue;
                 ByteArrayOutputStream b = new ByteArrayOutputStream();
                 for (int n; (n = zip.read(buf)) > 0; ) {
                     if ((total += n) > LIMIT) throw new IOException("file too large");

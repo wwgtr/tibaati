@@ -160,24 +160,43 @@ private fun Text(model: UiModel, label: String, read: (Job.Options) -> String, s
 
 @Composable
 fun PrintSettings(model: UiModel, backdrop: Backdrop) {
-    Section(model, backdrop, "النسخ والترتيب") { card ->
+    // What is changed most, always in sight.
+    GlassCard(backdrop, model.look) {
         val o = model.current()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FlatButton("−", false) { model.edit { copies = (copies - 1).coerceAtLeast(1) } }
-            Label("عدد النسخ: ${o.copies}", 16, bold = true, modifier = Modifier.weight(1f), center = true)
+            Label("النسخ: ${o.copies}", 16, bold = true, modifier = Modifier.weight(1f), center = true)
             FlatButton("+", false) { model.edit { copies = (copies + 1).coerceAtMost(99) } }
         }
+        val side = when {
+            o.manualDuplex -> 3
+            !o.duplex -> 0
+            o.shortEdge -> 2
+            else -> 1
+        }
+        Pick("الطباعة على الوجهين", listOf("وجه واحد", "وجهين: كتاب", "وجهين: تقويم", "وجهين يدوياً"), side) {
+            model.edit { duplex = it == 1 || it == 2; shortEdge = it == 2; manualDuplex = it == 3 }
+        }
+        Label(
+            when (side) {
+                1 -> "تقلب الصفحة من الحافة الطويلة. إن لم تدعمه الطابعة يطبعه التطبيق يدوياً"
+                2 -> "تقلب الصفحة من الحافة القصيرة، للأوراق العرضية"
+                3 -> "تُطبع الأمامية، ثم تقلب الورق وتعيده، فتُطبع الخلفية"
+                else -> "على وجه واحد من الورقة"
+            }, 12, Dim
+        )
+        Pick("اللون", listOf("ملون", "رمادي", "أبيض وأسود"), o.color) { model.edit { color = it } }
+    }
+    Section(model, backdrop, "النسخ والترتيب") { card ->
+        val o = model.current()
         Flag(model, "ترتيب النسخ كمجموعات كاملة", card, { it.collate }) { collate = it }
         Flag(model, "طباعة من الصفحة الأخيرة", card, { it.reverse }) { reverse = it }
-        Pick("على الوجهين (طابعات Wi-Fi)", listOf("وجه واحد", "الحافة الطويلة", "الحافة القصيرة"),
-            if (!o.duplex) 0 else if (o.shortEdge) 2 else 1) { model.edit { duplex = it > 0; shortEdge = it == 2 } }
-        Pick("وجهين يدوياً: اطبع الأمامية ثم اقلب الورق", listOf("الكل", "الأمامية", "الخلفية"), o.faces) {
+        Pick("أوجه محددة فقط", listOf("الكل", "الأمامية فقط", "الخلفية فقط"), o.faces) {
             model.edit { faces = it }
         }
     }
     Section(model, backdrop, "اللون والصورة") { card ->
         val o = model.current()
-        Pick("وضع اللون", listOf("ملون", "رمادي", "أبيض وأسود"), o.color) { model.edit { color = it } }
         Amount("السطوع", o.brightness, -100..100, card) { model.edit { brightness = it } }
         Amount("التباين", o.contrast, -100..100, card) { model.edit { contrast = it } }
         Amount("تشبع الألوان", o.saturation, -100..100, card) { model.edit { saturation = it } }
@@ -195,8 +214,23 @@ fun PrintSettings(model: UiModel, backdrop: Backdrop) {
         Pick("الهوامش", listOf("بدون", "ضيقة", "عادية", "واسعة"), listOf(0, 4, 10, 20).indexOf(o.margin).coerceAtLeast(0)) {
             model.edit { margin = listOf(0, 4, 10, 20)[it] }
         }
-        Pick("جودة الطباعة (طابعات Wi-Fi)", listOf("تلقائية", "مسودة", "عادية", "عالية"),
+        Pick("جودة الطباعة", listOf("تلقائية", "مسودة", "عادية", "عالية"),
             if (o.quality == 0) 0 else o.quality - 2) { model.edit { quality = if (it == 0) 0 else it + 2 } }
+        val dpis = listOf("", "300x300", "600x600", "1200x1200")
+        Pick("الدقة (dpi)", listOf("تلقائية", "300", "600", "1200"), dpis.indexOf(o.resolution).coerceAtLeast(0)) {
+            model.edit { resolution = dpis[it] }
+        }
+        val kinds = listOf("", "stationery", "photographic-glossy", "photographic-matte", "labels", "envelope")
+        Pick("نوع الورق", listOf("تلقائي", "عادي", "صور لامع", "صور مطفي", "ملصقات", "ظرف"),
+            kinds.indexOf(o.mediaType).coerceAtLeast(0)) { model.edit { mediaType = kinds[it] } }
+        val aims = listOf("", "text", "photo", "graphic", "text-and-graphic")
+        Pick("تحسين المحتوى", listOf("تلقائي", "نصوص", "صور", "رسوم", "نص ورسوم"), aims.indexOf(o.optimize).coerceAtLeast(0)) {
+            model.edit { optimize = aims[it] }
+        }
+        Flag(model, "صورة بلا حواف (حتى طرف الورقة)", card, { it.borderless }) {
+            borderless = it
+            if (it) fill = true
+        }
         Flag(model, "قص الورق بعد الإيصال", card, { it.cut }) { cut = it }
     }
     Section(model, backdrop, "تخطيط الصفحات") { card ->
@@ -221,7 +255,7 @@ fun PrintSettings(model: UiModel, backdrop: Backdrop) {
         if (LocalLiquid.current) ToggleRow("عدسة مكبرة على المعاينة", model.magnifier, card) { model.magnifier = it }
     }
     Section(model, backdrop, "الطابعة والإعدادات المحفوظة") {
-        FlatButton("نوع الورق والأدراج والتدبيس", false, Modifier.fillMaxWidth()) { model.actions.printerOptions() }
+        FlatButton("الأدراج والتدبيس وكل ما تعلنه الطابعة", false, Modifier.fillMaxWidth()) { model.actions.printerOptions() }
         FlatButton("حفظ هذه الإعدادات", false, Modifier.fillMaxWidth()) { model.actions.savePreset() }
         FlatButton("إعداداتي المحفوظة", false, Modifier.fillMaxWidth()) { model.actions.loadPreset() }
         FlatButton("إرجاع الإعدادات الافتراضية", false, Modifier.fillMaxWidth()) {

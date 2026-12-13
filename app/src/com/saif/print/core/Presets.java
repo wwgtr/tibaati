@@ -5,8 +5,15 @@ public final class Presets {
     public static final class Model {
         public final String name, language, note;
         public final int dpi, dots, labelW, labelH;
+        /** 0: the language's usual port. */
+        public final int port;
 
         Model(String name, String language, int dpi, int dots, int labelW, int labelH, String note) {
+            this(name, language, dpi, dots, labelW, labelH, note, 0);
+        }
+
+        Model(String name, String language, int dpi, int dots, int labelW, int labelH, String note, int port) {
+            this.port = port;
             this.name = name;
             this.language = language;
             this.dpi = dpi;
@@ -30,6 +37,13 @@ public final class Presets {
         new Model("TSC TE200", "TSPL", 203, 832, 50, 30, "ملصقات USB"),
         new Model("Zebra ZD220", "ZPL", 203, 832, 100, 150, "ملصقات USB"),
         new Model("Zebra GK420d", "ZPL", 203, 832, 100, 150, "ملصقات USB أو شبكة"),
+        new Model("Brother DCP / MFC / HL", "IPP", 600, 0, 0, 0, "Wi-Fi · AirPrint و Mopria"),
+        new Model("Samsung / Xerox / Dell", "IPP", 600, 0, 0, 0, "Wi-Fi · ليزر"),
+        new Model("Lexmark / Ricoh / Kyocera", "IPP", 600, 0, 0, 0, "Wi-Fi · مكتبية"),
+        new Model("Konica Minolta / Sharp / Toshiba", "IPP", 600, 0, 0, 0, "Wi-Fi · مكتبية"),
+        new Model("OKI / Kodak", "IPP", 600, 0, 0, 0, "Wi-Fi"),
+        new Model("مكتبية تقبل PDF مباشرة", "PDF", 600, 0, 0, 0, "شبكة 9100 · Ricoh وKyocera وXerox وغيرها"),
+        new Model("مشتركة من كمبيوتر أو راوتر", "PCL", 300, 0, 0, 0, "LPD منفذ 515", 515),
         new Model("طابعة PCL 5 عامة (ليزر)", "PCL", 300, 0, 0, 0, "USB أو شبكة 9100"),
     };
 

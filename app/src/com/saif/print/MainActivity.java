@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.ComposeView;
 
 import com.saif.print.core.DeviceId;
 import com.saif.print.core.Escl;
+import com.saif.print.core.Ipp;
 import com.saif.print.core.Journal;
 import com.saif.print.core.Report;
 import com.saif.print.core.Office;
@@ -157,7 +158,10 @@ public final class MainActivity extends ComponentActivity implements Actions {
     /** Content shared to the app, or opened with it. */
     private void received(Intent i) {
         if (i == null || i.getAction() == null) return;
-        if (Intent.ACTION_SEND.equals(i.getAction())) {
+        if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+            List<Uri> many = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null && !many.isEmpty()) openMany(many);
+        } else if (Intent.ACTION_SEND.equals(i.getAction())) {
             Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
             String t = i.getStringExtra(Intent.EXTRA_TEXT);
             if (u != null) open(u);
@@ -172,14 +176,36 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     @Override
     public void pickFile() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        // The picker also shows Drive, OneDrive, Dropbox and any other cloud app on the phone.
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(i, PICK);
+    }
+
+    private boolean gridNext;
+
+    @Override
+    public void pickImages() {
+        gridNext = true;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, PICK);
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null) {
+            gridNext = false;
+            return;
+        }
+        if (request == PICK && data.getClipData() != null && data.getClipData().getItemCount() > 1) {
+            List<Uri> many = new ArrayList<>();
+            for (int k = 0; k < data.getClipData().getItemCount(); k++) many.add(data.getClipData().getItemAt(k).getUri());
+            openMany(many);
+            return;
+        }
+        if (data.getData() == null) return;
         if (request == PICK) open(data.getData());
         if (request == SAVE) writePdfTo(data.getData());
     }
@@ -195,36 +221,117 @@ public final class MainActivity extends ComponentActivity implements Actions {
         final int mine = ++generation;
         worker.execute(() -> {
             try {
-                String name = "", type = getContentResolver().getType(uri);
-                try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                    if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).toLowerCase();
-                }
-                if (type == null) type = "";
-                Journal.note("فتح ملف: " + name + " (" + type + ")");
+                String[] about = describe(uri);
+                Journal.note("فتح ملف: " + about[0] + " (" + about[1] + ")");
                 File f = File.createTempFile("input", ".bin", getCacheDir());
                 Pages.copy(this, uri, f);
-                if (type.equals("application/pdf") || name.endsWith(".pdf")) {
-                    ready(Pages.pdf(f), mine);
-                } else if (type.startsWith("image/")) {
-                    ready(Pages.images(Collections.singletonList(f)), mine);
-                } else if (name.endsWith(".docx") || name.endsWith(".xlsx")) {
-                    String html;
-                    try (InputStream in = new FileInputStream(f)) {
-                        html = name.endsWith(".docx") ? Office.docx(in) : Office.xlsx(in);
-                    }
-                    main.post(() -> html(html, null));
-                } else if (type.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".csv")) {
-                    if (f.length() > 1_000_000) throw new IOException("الملف النصي كبير جداً");
-                    String s = new String(Pages.read(f), "UTF-8");
-                    String html = type.equals("text/html") ? s : textHtml(s);
-                    main.post(() -> html(html, null));
-                } else {
-                    throw new IOException("الصيغة غير مدعومة. احفظ الملف PDF ثم اطبعه");
-                }
+                load(Recent.keep(this, f, about[0]), about[0], about[1], mine);
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 fail(e);
             }
         });
+    }
+
+    /** The shown name and type of shared or picked content. */
+    private String[] describe(Uri uri) {
+        String name = "", type = getContentResolver().getType(uri);
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+        } catch (RuntimeException unnamed) {
+            // Some apps share content without a name.
+        }
+        return new String[] {name, type == null ? "" : type};
+    }
+
+    /** Several files at once: pictures become one document, page by page. */
+    private void openMany(List<Uri> uris) {
+        ui.setTab(PREVIEW);
+        ui.setStatus("جارٍ فتح " + uris.size() + " ملفات…");
+        final int mine = ++generation;
+        worker.execute(() -> {
+            try {
+                List<File> pictures = new ArrayList<>();
+                for (Uri u : uris) {
+                    if (!"content".equals(u.getScheme())) continue;
+                    String[] about = describe(u);
+                    File f = File.createTempFile("input", ".bin", getCacheDir());
+                    Pages.copy(this, u, f);
+                    File kept = Recent.keep(this, f, about[0]);
+                    if (about[1].startsWith("image/") || isPicture(about[0])) pictures.add(kept);
+                    else Journal.note("تُرك ملف ليس صورة من الملفات المتعددة: " + about[0]);
+                }
+                Journal.note("فتح " + uris.size() + " ملفات، منها " + pictures.size() + " صورة");
+                if (pictures.isEmpty()) throw new IOException("اختر صوراً عند فتح عدة ملفات معاً، أو افتح المستندات واحداً واحداً");
+                ready(Pages.images(pictures), mine);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                fail(e);
+            }
+        });
+    }
+
+    private static boolean isPicture(String name) {
+        return name.toLowerCase().matches(".*\\.(jpe?g|png|gif|webp|bmp|heic|heif)$");
+    }
+
+    private String contentName = "طباعتي";
+
+    /** A file already in the app: read as what its name and type say it is. */
+    private void load(File f, String shown, String type, int mine) throws IOException {
+        String name = shown.toLowerCase();
+        main.post(() -> contentName = shown.isEmpty() ? "طباعتي" : shown);
+        if (type.equals("application/pdf") || name.endsWith(".pdf")) {
+            ready(Pages.pdf(f), mine);
+        } else if (type.startsWith("image/") || isPicture(name)) {
+            ready(Pages.images(Collections.singletonList(f)), mine);
+        } else if (name.endsWith(".docx") || name.endsWith(".xlsx") || name.endsWith(".pptx")) {
+            String html;
+            try (InputStream in = new FileInputStream(f)) {
+                html = name.endsWith(".docx") ? Office.docx(in) : name.endsWith(".xlsx") ? Office.xlsx(in) : Office.pptx(in);
+            }
+            main.post(() -> html(html, null));
+        } else if (name.endsWith(".doc") || name.endsWith(".xls") || name.endsWith(".ppt")) {
+            throw new IOException("صيغة Office القديمة غير مدعومة. احفظ الملف بصيغة docx أو xlsx أو pptx أو PDF");
+        } else if (type.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".csv") || name.endsWith(".html")
+                || name.endsWith(".htm")) {
+            if (f.length() > 1_000_000) throw new IOException("الملف النصي كبير جداً");
+            String s = new String(Pages.read(f), "UTF-8");
+            String html = type.equals("text/html") || name.endsWith(".html") || name.endsWith(".htm") ? s : textHtml(s);
+            main.post(() -> html(html, null));
+        } else {
+            throw new IOException("الصيغة غير مدعومة (" + type + "). احفظ الملف PDF ثم اطبعه");
+        }
+    }
+
+    @Override
+    public void recentFiles() {
+        List<Choice> choices = new ArrayList<>();
+        java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT);
+        for (File f : Recent.all(this)) {
+            String name = Recent.name(f);
+            choices.add(new Choice(name + "\n" + when.format(new java.util.Date(f.lastModified())), false, false, () -> {
+                ui.setTab(PREVIEW);
+                final int mine = ++generation;
+                worker.execute(() -> {
+                    try {
+                        Journal.note("فتح من ملفاتي: " + name);
+                        load(f, name, "", mine);
+                    } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                        fail(e);
+                    }
+                });
+            }));
+        }
+        if (!choices.isEmpty()) {
+            choices.add(new Choice("مسح القائمة", false, false, () -> {
+                Recent.clear(this);
+                say("مُسحت ملفاتي");
+            }));
+        }
+        choices.add(close("إغلاق"));
+        ui.show("ملفاتي", Collections.emptyList(), choices,
+                Collections.singletonList(choices.size() == 1 ? "لا توجد ملفات بعد. كل ملف تفتحه يُحفظ هنا"
+                        : "آخر الملفات التي فتحتها أو شاركتها مع التطبيق"),
+                Collections.emptyList());
     }
 
     private static String textHtml(String s) {
@@ -270,6 +377,16 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     @Override
     public void webPage() {
+        ui.setBrowser(true);
+    }
+
+    @Override
+    public void printWeb(String address) {
+        Journal.note("طباعة صفحة من المتصفح: " + address);
+        html(null, address);
+    }
+
+    private void webAddress() {
         Field e = new Field("عنوان الصفحة، مثل example.com", "", Field.ADDRESS);
         ui.show("صفحة ويب", Collections.singletonList(e), Collections.singletonList(new Choice("معاينة", true, false, () -> {
             String a = e.getText().trim();
@@ -361,6 +478,14 @@ public final class MainActivity extends ComponentActivity implements Actions {
             drawing++;
             ui.getPages().clear();
             Journal.done("جُهز المحتوى: " + p.count() + " صفحة");
+            if (gridNext) {
+                gridNext = false;
+                int each = p.count() <= 2 ? 2 : p.count() <= 4 ? 4 : p.count() <= 6 ? 6 : 9;
+                options.perSheet = each;
+                options.booklet = false;
+                options.poster = 1;
+                say("وُضعت " + each + " صور في كل ورقة. غيّرها من «تخطيط الصفحات»");
+            }
             ui.content(p.count());
             ui.setTab(PREVIEW);
             showPreview();
@@ -487,31 +612,108 @@ public final class MainActivity extends ComponentActivity implements Actions {
             say("لا توجد أوجه للطباعة بهذا الاختيار");
             return;
         }
-        final Job job = new Job(this, printer, ready, o);
         if (system) {
+            Job job = new Job(this, printer, ready, o);
+            job.title = contentName;
+            Journal.note("طباعة عبر أندرويد: " + o.pages.size() + " وجه");
             SystemPrint.print(this, job, o.pages.size(), () -> { });
             return;
         }
+        // Receipt, label and PCL printers print one side: both sides are then done by hand.
+        if (o.manualDuplex || (o.duplex && !printer.language.equals("IPP") && !printer.language.equals("PDF"))) {
+            o.duplex = false;
+            manualDuplex(ready, o);
+            return;
+        }
+        send(ready, o, "", null);
+    }
+
+    /** Sends one job and follows it at the printer. after runs once the printer has finished it. */
+    private void send(final Pages ready, final Job.Options o, String stage, final Runnable after) {
         setBusy(true);
-        ui.setStatus("جارٍ الإرسال إلى الطابعة…");
+        ui.setStatus("جارٍ الإرسال إلى الطابعة…" + stage);
         final String what = printer.name + " · " + printer.connection + " · " + printer.language
-                + " · أوجه: " + o.pages.size() + " · نسخ: " + o.copies;
+                + " · أوجه: " + o.pages.size() + " · نسخ: " + o.copies + stage;
         Journal.note("بدء الطباعة: " + what);
         final Printer target = printer;
+        final String title = contentName;
         worker.execute(() -> {
+            long start = System.currentTimeMillis();
             try {
                 Printer reachable = withIpv4(target);
-                (reachable == target ? job : new Job(this, reachable, ready, o)).print();
-                Journal.done("أُرسلت للطابعة: " + what);
+                Job job = new Job(this, reachable, ready, o);
+                job.title = title;
+                job.print();
+                Journal.done("أُرسلت للطابعة خلال " + (System.currentTimeMillis() - start) / 1000 + " ث: " + what);
                 main.post(() -> {
                     ui.setStatus("أُرسلت المهمة إلى الطابعة");
                     setBusy(false);
+                });
+                job.follow(state -> main.post(() -> ui.setStatus(state)));
+                if (after != null) main.post(after);
+            } catch (Job.NoDuplex e) {
+                Journal.note("الطابعة لا تعلن الطباعة على الوجهين: سيُطبع الوجهان يدوياً");
+                main.post(() -> {
+                    setBusy(false);
+                    Job.Options one = o.copy();
+                    one.duplex = false;
+                    manualDuplex(ready, one);
                 });
             } catch (IOException | InterruptedException | RuntimeException | OutOfMemoryError e) {
                 fail(e);
                 main.post(() -> setBusy(false));
             }
         });
+    }
+
+    /**
+     * Both sides on a printer that prints one: the front of every sheet, then, once the paper is
+     * turned over and put back, the backs. An odd last page gets a white back.
+     */
+    private void manualDuplex(Pages source, Job.Options o) {
+        Pages ready = Pages.padded(source);
+        int blank = source.count();
+        List<Integer> one = new ArrayList<>(o.pages);
+        if (one.size() % 2 == 1) one.add(blank);
+        List<Integer> fronts = new ArrayList<>(), backs = new ArrayList<>();
+        int copies = Math.max(1, o.copies);
+        for (int c = 0; c < copies; c++) {
+            for (int i = 0; i < one.size(); i++) (i % 2 == 0 ? fronts : backs).add(one.get(i));
+        }
+        Job.Options first = o.copy();
+        first.duplex = false;
+        first.manualDuplex = false;
+        first.copies = 1;
+        first.pages.clear();
+        first.pages.addAll(fronts);
+        Journal.note("الوجهان يدوياً: " + fronts.size() + " ورقة");
+        say("تُطبع الأوجه الأمامية أولاً");
+        send(ready, first, " (الأمامية)", () -> askFlip(ready, first, backs));
+    }
+
+    private void askFlip(Pages ready, Job.Options first, List<Integer> backs) {
+        Runnable[] back = new Runnable[2];
+        for (int k = 0; k < 2; k++) {
+            final boolean reversed = k == 1;
+            back[k] = () -> {
+                Job.Options second = first.copy();
+                second.pages.clear();
+                second.pages.addAll(backs);
+                if (reversed) Collections.reverse(second.pages);
+                Journal.note("الخلفية" + (reversed ? " بترتيب معكوس" : ""));
+                send(ready, second, " (الخلفية)", null);
+            };
+        }
+        ui.show("اقلب الورق", Collections.emptyList(), java.util.Arrays.asList(
+                new Choice("اطبع الخلفية", true, false, back[0]),
+                new Choice("اطبع الخلفية بترتيب معكوس", false, false, back[1]),
+                new Choice("إلغاء", false, false, () -> Journal.note("أُلغيت الخلفية"))),
+                java.util.Arrays.asList(
+                        "انتهت الأوجه الأمامية: " + backs.size() + " ورقة.",
+                        "خذ الأوراق كما خرجت، واقلبها على الوجه الفارغ، وأعدها إلى درج الورق.",
+                        "إذا خرجت الصفحات بترتيب خاطئ فاختر «بترتيب معكوس» في المرة القادمة.",
+                        "أول مرة: جرّب بورقتين حتى تعرف الاتجاه الصحيح لطابعتك."),
+                Collections.emptyList());
     }
 
     @Override
@@ -600,10 +802,19 @@ public final class MainActivity extends ComponentActivity implements Actions {
                         p.name = s.getServiceName();
                         p.address = address(s);
                         p.port = s.getPort();
-                        boolean ipp = s.getServiceType().contains("_ipp");
-                        p.language = ipp ? "IPP" : "PCL";
+                        String kind = s.getServiceType();
+                        boolean ipp = kind.contains("_ipp");
+                        byte[] pdl = s.getAttributes().get("pdl");
+                        String formats = pdl == null ? "" : new String(pdl, java.nio.charset.StandardCharsets.UTF_8).toLowerCase();
+                        p.language = ipp ? "IPP" : formats.contains("application/pdf") ? "PDF" : "PCL";
+                        if (kind.contains("_ipps")) Ipp.preferTls(p.host(), p.port);
                         byte[] path = s.getAttributes().get("rp");
                         if (path != null) p.path = new String(path, java.nio.charset.StandardCharsets.UTF_8);
+                        if (kind.contains("_printer") && (path == null || p.path.isEmpty())) p.path = "lp";
+                        byte[] ty = s.getAttributes().get("ty");
+                        Journal.detail("وُجدت: " + p.name + " · " + kind + " · " + p.address + ":" + p.port
+                                + (ty == null ? "" : " · " + new String(ty, java.nio.charset.StandardCharsets.UTF_8))
+                                + (formats.isEmpty() ? "" : " · " + formats));
                         if (!p.address.isEmpty()) found.add(p);
                         resolving[0] = false;
                         next[0].run();
@@ -612,7 +823,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             });
         };
         List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
-        for (String type : new String[] {"_ipp._tcp", "_pdl-datastream._tcp"}) {
+        for (String type : new String[] {"_ipp._tcp", "_ipps._tcp", "_pdl-datastream._tcp", "_printer._tcp"}) {
             NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
                 @Override public void onStartDiscoveryFailed(String t, int c) { }
                 @Override public void onStopDiscoveryFailed(String t, int c) { }
@@ -644,9 +855,21 @@ public final class MainActivity extends ComponentActivity implements Actions {
                 return;
             }
             List<String> names = new ArrayList<>();
-            for (Printer p : found) names.add(p.name + " (" + p.language + ")");
-            choose("الطابعات في الشبكة", names, i -> pick(found.get(i)));
+            // One entry for each printer: IPP where it has it, else PDF, else PCL.
+            java.util.Map<String, Printer> best = new java.util.LinkedHashMap<>();
+            for (Printer p : found) {
+                Printer had = best.get(p.address);
+                if (had == null || rank(p) < rank(had)) best.put(p.address, p);
+            }
+            final List<Printer> each = new ArrayList<>(best.values());
+            for (Printer p : each) names.add(p.name + " (" + p.language + (p.port == 515 ? " · LPD" : "") + ")");
+            Journal.note("البحث وجد " + each.size() + " طابعة");
+            choose("الطابعات في الشبكة", names, i -> pick(each.get(i)));
         }, 6000);
+    }
+
+    private static int rank(Printer p) {
+        return p.language.equals("IPP") ? 0 : p.language.equals("PDF") ? 1 : p.port == 515 ? 3 : 2;
     }
 
     /**
@@ -699,14 +922,28 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     @Override
     public void addByAddress() {
-        Field e = new Field("عنوان IP للطابعة، مثل 192.168.1.50", "", Field.ADDRESS);
+        Field e = new Field("عنوان IP، مثل 192.168.1.50 أو 192.168.1.50:9100 أو lpd://192.168.1.50/queue", "", Field.ADDRESS);
         ui.show("إضافة بعنوان IP", Collections.singletonList(e), Collections.singletonList(new Choice("إضافة", true, false, () -> {
             String a = e.getText().trim();
             if (a.isEmpty()) return;
             Printer p = new Printer();
             p.connection = Printer.WIFI;
             p.name = a;
-            p.address = a;
+            if (a.startsWith("lpd://")) {
+                // A printer shared from a computer or a router: lpd://address/queue
+                String rest = a.substring(6);
+                int slash = rest.indexOf('/');
+                p.address = slash < 0 ? rest : rest.substring(0, slash);
+                p.path = slash < 0 ? "lp" : rest.substring(slash + 1);
+                p.port = 515;
+                p.language = "PCL";
+            } else if (a.matches("[0-9.]+:\\d+")) {
+                p.address = a.substring(0, a.indexOf(':'));
+                p.port = Integer.parseInt(a.substring(a.indexOf(':') + 1));
+                if (p.port != 631) p.language = "PCL";
+            } else {
+                p.address = a.replaceFirst("^(ipp|ipps|http|https)://", "").replaceAll("/.*$", "");
+            }
             use(p);
             settings();
             printerInfo();
@@ -790,8 +1027,9 @@ public final class MainActivity extends ComponentActivity implements Actions {
     @Override
     public void settings() {
         final Printer p = printer;
-        String[] languages = {"IPP", "ESCPOS", "TSPL", "ZPL", "PCL"};
-        String[] labels = {"Wi-Fi حديثة (IPP)", "حرارية للإيصالات (ESC/POS)", "ملصقات TSPL", "ملصقات Zebra (ZPL)", "ليزر (PCL)"};
+        String[] languages = {"IPP", "PDF", "ESCPOS", "TSPL", "ZPL", "PCL"};
+        String[] labels = {"Wi-Fi حديثة (IPP · AirPrint · Mopria)", "مكتبية تقبل PDF مباشرة (9100 أو LPD)",
+                "حرارية للإيصالات (ESC/POS)", "ملصقات TSPL", "ملصقات Zebra (ZPL)", "ليزر (PCL)"};
         Choice[] kind = new Choice[1], width = new Choice[1];
         Field w = new Field("عرض الملصق (mm)", String.valueOf(p.labelW), Field.SLIDER, 10, 120);
         Field h = new Field("ارتفاع الملصق (mm)", String.valueOf(p.labelH), Field.SLIDER, 10, 300);
@@ -810,7 +1048,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
                     w.setText(String.valueOf(m.labelW));
                     h.setText(String.valueOf(m.labelH));
                 }
-                p.port = m.language.equals("IPP") ? 631 : 9100;
+                p.port = m.port > 0 ? m.port : m.language.equals("IPP") ? 631 : 9100;
+                if (p.port == 515 && (p.path.isEmpty() || p.path.contains("/"))) p.path = "lp";
                 use(p);
                 kind[0].setLabel("نوع الطابعة: " + p.language);
                 width[0].setLabel("عرض الورق الحراري: " + (p.dots <= 384 ? "58mm" : "80mm"));
@@ -820,7 +1059,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
         kind[0] = new Choice("نوع الطابعة: " + p.language, false, true,
                 () -> choose("نوع الطابعة", java.util.Arrays.asList(labels), i -> {
                     p.language = languages[i];
-                    p.port = i == 0 ? 631 : 9100;
+                    // A printer reached by LPD keeps its port.
+                    if (p.port != 515) p.port = i == 0 ? 631 : 9100;
                     kind[0].setLabel("نوع الطابعة: " + p.language);
                     use(p);
                 }));
@@ -1280,9 +1520,15 @@ public final class MainActivity extends ComponentActivity implements Actions {
     public void journal() {
         List<String> entries = Journal.last(150);
         List<Choice> choices = new ArrayList<>();
-        choices.add(new Choice("مشاركة السجل", true, true, () -> startActivity(Intent.createChooser(
-                new Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, String.join("\n", Journal.last(150))), "مشاركة السجل"))));
+        choices.add(new Choice("إرسال السجل ملف txt إلى تيليجرام @" + DEVELOPER, true, true, () -> sendLog(true)));
+        choices.add(new Choice("مشاركة ملف السجل بتطبيق آخر", false, true, () -> sendLog(false)));
+        choices.add(new Choice("فتح محادثة @" + DEVELOPER, false, true, () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + DEVELOPER)));
+            } catch (android.content.ActivityNotFoundException e) {
+                say("لا يوجد تيليجرام أو متصفح");
+            }
+        }));
         choices.add(new Choice("مسح السجل", false, false, () -> {
             Journal.clear();
             say("مُسح السجل");
@@ -1292,7 +1538,98 @@ public final class MainActivity extends ComponentActivity implements Actions {
                 entries.isEmpty() ? Collections.singletonList("السجل فارغ") : entries, Collections.emptyList());
     }
 
+    private static final String DEVELOPER = "wwgtr";
+
+    /** Everything about the phone, the app and the printer that helps to find what went wrong. */
+    private List<String> diagnostics() {
+        List<String> d = new ArrayList<>();
+        d.add("===== تقرير طباعتي =====");
+        d.add("الوقت: " + new java.util.Date());
+        d.add("التطبيق: " + ui.getAppVersion() + (ui.getOriginal() ? "" : " (نسخة معدّلة)"));
+        d.add("أندرويد: " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ") · " + Build.MANUFACTURER + " "
+                + Build.MODEL + " · " + Build.DEVICE + " · " + String.join(",", Build.SUPPORTED_ABIS));
+        d.add("اللغة والمنطقة: " + java.util.Locale.getDefault() + " · " + java.util.TimeZone.getDefault().getID());
+        Runtime r = Runtime.getRuntime();
+        d.add("الذاكرة: " + (r.totalMemory() - r.freeMemory()) / 1_048_576 + " من " + r.maxMemory() / 1_048_576 + " MB");
+        try {
+            d.add("عنوان الهاتف: " + Wifi.localAddress());
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.Network n = cm.getActiveNetwork();
+            android.net.NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+            android.net.LinkProperties link = n == null ? null : cm.getLinkProperties(n);
+            if (caps != null) d.add("الشبكة: " + (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi"
+                    : caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "بيانات الهاتف" : "أخرى")
+                    + (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) ? " · VPN مفعّل" : ""));
+            if (link != null) {
+                d.add("واجهة: " + link.getInterfaceName() + " · العناوين: " + link.getLinkAddresses());
+                d.add("المسارات: " + link.getRoutes() + " · DNS: " + link.getDnsServers());
+            }
+        } catch (IOException | RuntimeException e) {
+            d.add("الشبكة: تعذرت قراءتها (" + e + ")");
+        }
+        d.add("الطابعة المختارة: " + printer.name + " · " + printer.connection + " · " + printer.address + ":" + printer.port
+                + " · " + printer.language + " · المسار " + printer.path + " · dpi " + printer.dpi + " · نقاط " + printer.dots
+                + " · ملصق " + printer.labelW + "x" + printer.labelH + " فراغ " + printer.gap);
+        d.add("الطابعات المحفوظة: " + Printer.saved(this).size());
+        try {
+            UsbManager m = (UsbManager) getSystemService(Context.USB_SERVICE);
+            for (UsbDevice u : m.getDeviceList().values()) {
+                d.add(String.format("USB موصول: %04X:%04X %s %s · واجهة طباعة: %s", u.getVendorId(), u.getProductId(),
+                        u.getManufacturerName(), u.getProductName(), Transports.printerInterface(u) != null));
+            }
+        } catch (RuntimeException ignored) { }
+        d.add("المحتوى: " + contentName + " · صفحات: " + (pages == null ? 0 : pages.count()) + " · محددة: " + ui.chosen().size());
+        d.add("الإعدادات الحالية: " + options.save().trim().replace('\n', ' '));
+        d.add("===== السجل (الأقدم أولاً) =====");
+        return d;
+    }
+
+    /** Writes the report and the whole journal to a .txt file and shares it: to Telegram where it can. */
+    private void sendLog(boolean telegram) {
+        net.execute(() -> {
+            try {
+                File dir = LogProvider.folder(this);
+                File[] old = dir.listFiles();
+                if (old != null) for (File f : old) f.delete();
+                String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US).format(new java.util.Date());
+                File f = new File(dir, "tibaati-log-" + stamp + ".txt");
+                String text = String.join("\n", diagnostics()) + "\n" + Journal.text();
+                try (OutputStream out = new FileOutputStream(f)) {
+                    out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                main.post(() -> share(f, telegram));
+            } catch (IOException e) {
+                main.post(() -> say("تعذر حفظ ملف السجل: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void share(File f, boolean telegram) {
+        Uri u = LogProvider.uri(f);
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, u)
+                .putExtra(Intent.EXTRA_TEXT, "سجل طباعتي · إلى @" + DEVELOPER)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(android.content.ClipData.newRawUri("", u));
+        if (telegram) {
+            // Telegram then asks which chat: choose @wwgtr. Android lets no app pick the chat for it.
+            for (String app : new String[] {"org.telegram.messenger", "org.telegram.messenger.web",
+                    "org.telegram.plus", "org.thunderdog.challegram", "nekox.messenger", "tw.nekomimi.nekogram"}) {
+                try {
+                    startActivity(new Intent(send).setPackage(app));
+                    say("اختر محادثة @" + DEVELOPER + " في تيليجرام");
+                    return;
+                } catch (android.content.ActivityNotFoundException notInstalled) {
+                    // The next Telegram.
+                }
+            }
+            say("تيليجرام غير مثبت. اختر تطبيقاً آخر");
+        }
+        startActivity(Intent.createChooser(send, "إرسال ملف السجل"));
+    }
+
     private void say(String s) {
+        Journal.note("رسالة: " + s);
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
     }
 

@@ -149,7 +149,7 @@ public final class Wifi {
         throw new IOException("الطابعة لا تدعم IPP: " + (last == null ? "" : last.getMessage()));
     }
 
-    static String reason(String r) {
+    public static String reason(String r) {
         String[][] known = {{"media-empty", "الورق نفد"}, {"media-needed", "ضع ورقاً"}, {"media-jam", "ورق محشور"},
                 {"media-low", "الورق قليل"}, {"toner-empty", "الحبر نفد"}, {"toner-low", "الحبر قليل"},
                 {"marker-supply-empty", "الحبر نفد"}, {"marker-supply-low", "الحبر قليل"}, {"door-open", "باب مفتوح"},

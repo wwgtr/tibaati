@@ -128,16 +128,20 @@ fun ContentScreen(model: UiModel, backdrop: Backdrop) {
             Label("🖨  " + model.printerName, 15)
         }
         Pair {
-            Tile(model, backdrop, R.drawable.ic_file, "ملف", "PDF وصور وWord وExcel", Modifier.weight(1f)) { model.actions.pickFile() }
+            Tile(model, backdrop, R.drawable.ic_file, "ملف", "PDF وصور وOffice والسحابة", Modifier.weight(1f)) { model.actions.pickFile() }
             Tile(model, backdrop, R.drawable.ic_text, "نص", "اكتب واطبع", Modifier.weight(1f)) { model.actions.writeText() }
         }
         Pair {
-            Tile(model, backdrop, R.drawable.ic_web, "صفحة ويب", "من عنوانها", Modifier.weight(1f)) { model.actions.webPage() }
+            Tile(model, backdrop, R.drawable.ic_web, "المتصفح", "تصفح واطبع أي صفحة", Modifier.weight(1f)) { model.actions.webPage() }
             Tile(model, backdrop, R.drawable.ic_receipt, "إيصال", "مواد ومجموع", Modifier.weight(1f)) { model.actions.receipt() }
         }
         Pair {
             Tile(model, backdrop, R.drawable.ic_code, "باركود و QR", "للملصقات", Modifier.weight(1f)) { model.actions.barcode() }
             Tile(model, backdrop, R.drawable.ic_printer, "مسح ونسخ", "من طابعة Wi-Fi", Modifier.weight(1f)) { model.actions.scan() }
+        }
+        Pair {
+            Tile(model, backdrop, R.drawable.ic_eye, "صور على ورقة", "عدة صور معاً", Modifier.weight(1f)) { model.actions.pickImages() }
+            Tile(model, backdrop, R.drawable.ic_file, "ملفاتي", "كل ما فتحته هنا", Modifier.weight(1f)) { model.actions.recentFiles() }
         }
     }
 }

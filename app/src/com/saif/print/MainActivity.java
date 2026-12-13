@@ -53,6 +53,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -495,9 +497,11 @@ public final class MainActivity extends ComponentActivity implements Actions {
         final String what = printer.name + " · " + printer.connection + " · " + printer.language
                 + " · أوجه: " + o.pages.size() + " · نسخ: " + o.copies;
         Journal.note("بدء الطباعة: " + what);
+        final Printer target = printer;
         worker.execute(() -> {
             try {
-                job.print();
+                Printer reachable = withIpv4(target);
+                (reachable == target ? job : new Job(this, reachable, ready, o)).print();
                 Journal.done("أُرسلت للطابعة: " + what);
                 main.post(() -> {
                     ui.setStatus("أُرسلت المهمة إلى الطابعة");
@@ -594,13 +598,13 @@ public final class MainActivity extends ComponentActivity implements Actions {
                         Printer p = new Printer();
                         p.connection = Printer.WIFI;
                         p.name = s.getServiceName();
-                        p.address = s.getHost().getHostAddress();
+                        p.address = address(s);
                         p.port = s.getPort();
                         boolean ipp = s.getServiceType().contains("_ipp");
                         p.language = ipp ? "IPP" : "PCL";
                         byte[] path = s.getAttributes().get("rp");
                         if (path != null) p.path = new String(path, java.nio.charset.StandardCharsets.UTF_8);
-                        found.add(p);
+                        if (!p.address.isEmpty()) found.add(p);
                         resolving[0] = false;
                         next[0].run();
                     });
@@ -643,6 +647,54 @@ public final class MainActivity extends ComponentActivity implements Actions {
             for (Printer p : found) names.add(p.name + " (" + p.language + ")");
             choose("الطابعات في الشبكة", names, i -> pick(found.get(i)));
         }, 6000);
+    }
+
+    /**
+     * The printer's IPv4 address first. A link-local IPv6 one (fe80::…%wlan0) cannot be put in a
+     * URL on Android, and the printer prints only where the app can reach it.
+     */
+    private static String address(NsdServiceInfo s) {
+        List<InetAddress> all = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 34) all.addAll(s.getHostAddresses());
+        if (s.getHost() != null) all.add(s.getHost());
+        for (InetAddress a : all) if (a instanceof Inet4Address) return a.getHostAddress();
+        for (InetAddress a : all) if (!a.isLinkLocalAddress()) return a.getHostAddress().split("%")[0];
+        return all.isEmpty() ? "" : all.get(0).getHostAddress();
+    }
+
+    private static String plain(String s) {
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    /** A printer kept with an IPv6 address: its IPv4 address, looked for on the network and kept. */
+    private Printer withIpv4(final Printer p) throws IOException, InterruptedException {
+        if (!p.connection.equals(Printer.WIFI) || !p.address.contains(":")) return p;
+        String own = Wifi.localAddress();
+        if (own == null) throw new IOException("الهاتف غير متصل بشبكة Wi-Fi");
+        Journal.note("عنوان IPv6 لا يصلح، جارٍ البحث عن عنوان IPv4 للطابعة " + p.name);
+        Printer named = null, only = null;
+        int printers = 0;
+        for (Wifi.Found f : Wifi.probe(Wifi.neighbours(own), new int[] {631}, 500)) {
+            try {
+                Wifi.Printer a = Wifi.connect(f.host, f.port, p.path);
+                printers++;
+                only = p.at(f.host, f.port);
+                String said = plain(a.first("printer-info") + a.first("printer-name") + a.first("printer-make-and-model"));
+                String want = plain(p.name);
+                if (!want.isEmpty() && (said.contains(want) || want.contains(plain(a.first("printer-make-and-model")))))
+                    named = only;
+            } catch (IOException notIpp) {
+                // Another device with the port open.
+            }
+        }
+        final Printer found = named != null ? named : printers == 1 ? only : null;
+        if (found == null)
+            throw new IOException("لم أجد عنوان IPv4 للطابعة. ابحث عنها من جديد أو أدخل عنوانها من «عنوان IP»");
+        Journal.done("عنوان الطابعة الجديد: " + found.address);
+        main.post(() -> {
+            if (printer.address.equals(p.address)) use(found);
+        });
+        return found;
     }
 
     @Override
@@ -817,7 +869,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
         return false;
     }
 
-    private Wifi.Printer connect(Printer p) throws IOException {
+    private Wifi.Printer connect(Printer p) throws IOException, InterruptedException {
+        p = withIpv4(p);
         return Wifi.connect(p.host(), p.language.equals("IPP") ? p.port : 631, p.path);
     }
 

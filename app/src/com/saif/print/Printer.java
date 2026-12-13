@@ -75,6 +75,14 @@ final class Printer {
         c.getSharedPreferences("printers", Context.MODE_PRIVATE).edit().putString("all", b.toString()).apply();
     }
 
+    /** The same printer at another address. */
+    Printer at(String other, int otherPort) {
+        Printer p = new Printer();
+        p.name = name; p.connection = connection; p.address = other; p.language = language; p.path = path;
+        p.port = otherPort; p.dpi = dpi; p.dots = dots; p.labelW = labelW; p.labelH = labelH; p.gap = gap;
+        return p;
+    }
+
     boolean chosen() {
         return !address.isEmpty();
     }

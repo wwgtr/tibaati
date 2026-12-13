@@ -33,6 +33,7 @@ interface Actions {
     fun refresh()
     fun savePdf()
     fun printerStatus()
+    fun printerInfo()
     fun printQueue()
     fun identify()
     fun scan()

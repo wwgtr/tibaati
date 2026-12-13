@@ -41,6 +41,25 @@ final class Transports {
         }
     }
 
+    /** Many cheap printers refuse the secure channel and take the plain one. */
+    private static BluetoothSocket open(BluetoothDevice d) throws IOException {
+        BluetoothSocket s = d.createRfcommSocketToServiceRecord(SPP);
+        try {
+            s.connect();
+            return s;
+        } catch (IOException refused) {
+            s.close();
+        }
+        s = d.createInsecureRfcommSocketToServiceRecord(SPP);
+        try {
+            s.connect();
+            return s;
+        } catch (IOException e) {
+            s.close();
+            throw new IOException("تعذر الاتصال بالطابعة. تأكد أنها مشغّلة وغير متصلة بهاتف آخر");
+        }
+    }
+
     static String usbId(UsbDevice d) {
         return d.getVendorId() + ":" + d.getProductId();
     }
@@ -95,8 +114,7 @@ final class Transports {
         if (a == null || !a.isEnabled()) throw new IOException("شغّل البلوتوث");
         try {
             BluetoothDevice d = a.getRemoteDevice(p.address);
-            try (BluetoothSocket s = d.createRfcommSocketToServiceRecord(SPP)) {
-                s.connect();
+            try (BluetoothSocket s = open(d)) {
                 OutputStream out = s.getOutputStream();
                 for (int at = 0; at < data.length; at += 1024) {
                     out.write(data, at, Math.min(1024, data.length - at));

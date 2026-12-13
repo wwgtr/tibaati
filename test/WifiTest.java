@@ -76,6 +76,17 @@ public class WifiTest {
         check(p.state().equals("جاهزة") && p.problems().equals(List.of("الحبر قليل")), "state");
         List<Wifi.Supply> ink = p.supplies();
         check(ink.size() == 2 && ink.get(0).level == 42 && ink.get(1).level == -1 && ink.get(1).color == 0xFF00FFFF, "ink");
+        List<String> report = Report.lines(p);
+        check(report.contains("Black: 42%") && report.contains("⚠ الحبر قليل"), "report");
+        check(Report.everything(p.about).contains("marker-levels = 42, -2"), "everything");
+        String id = "MFG:Xprinter;CMD:TSPL,EPL;MDL:XP-420B;";
+        byte[] answer = new byte[id.length() + 2];
+        answer[1] = (byte) answer.length;
+        System.arraycopy(id.getBytes("US-ASCII"), 0, answer, 2, id.length());
+        check(DeviceId.parse(DeviceId.text(answer, answer.length)).get("MDL").equals("XP-420B"), "device id");
+        check(DeviceId.language("TSPL,EPL").equals("TSPL") && DeviceId.language("ESC/POS").equals("ESCPOS")
+                && DeviceId.language("PJL,PCL5E,PCLXL").equals("PCL") && DeviceId.language("PCLXL,PCL3GUI").isEmpty()
+                && DeviceId.language("URF,PWG").isEmpty(), "language");
         List<Wifi.Job> jobs = p.jobs();
         check(jobs.size() == 2 && jobs.get(0).id == 7 && jobs.get(1).name.equals("doc8") && jobs.get(0).state.equals("تطبع"), "jobs");
         p.cancel(7);

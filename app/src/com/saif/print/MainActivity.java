@@ -30,7 +30,9 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.EdgeToEdge;
 import androidx.compose.ui.platform.ComposeView;
 
+import com.saif.print.core.DeviceId;
 import com.saif.print.core.Escl;
+import com.saif.print.core.Report;
 import com.saif.print.core.Office;
 import com.saif.print.core.Plan;
 import com.saif.print.core.Select;
@@ -178,7 +180,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
                     if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).toLowerCase();
                 }
                 if (type == null) type = "";
-                File f = File.createTempFile("in", ".bin", getCacheDir());
+                File f = File.createTempFile("input", ".bin", getCacheDir());
                 Pages.copy(this, uri, f);
                 if (type.equals("application/pdf") || name.endsWith(".pdf")) {
                     ready(Pages.pdf(f), mine);
@@ -600,7 +602,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             }
             List<String> names = new ArrayList<>();
             for (Printer p : found) names.add(p.name + " (" + p.language + ")");
-            choose("الطابعات في الشبكة", names, i -> use(found.get(i)));
+            choose("الطابعات في الشبكة", names, i -> pick(found.get(i)));
         }, 6000);
     }
 
@@ -616,6 +618,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             p.address = a;
             use(p);
             settings();
+            printerInfo();
         })));
     }
 
@@ -646,8 +649,12 @@ public final class MainActivity extends ComponentActivity implements Actions {
             p.address = Transports.usbId(d);
             p.name = names.get(i);
             p.language = "ESCPOS";
+            // What the printer says it speaks is better than a guess.
+            String known = DeviceId.language(commands(m, d));
+            if (!known.isEmpty()) p.language = known;
             use(p);
             settings();
+            printerInfo();
         });
     }
 
@@ -680,6 +687,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             p.dots = 384;
             use(p);
             settings();
+            printerInfo();
         });
     }
 
@@ -774,6 +782,96 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     private static Choice close(String label) {
         return new Choice(label, true, false, () -> { });
+    }
+
+    private void pick(Printer p) {
+        use(p);
+        printerInfo();
+    }
+
+    private static String commands(UsbManager m, UsbDevice d) {
+        String c = DeviceId.parse(Details.deviceId(m, d)).get("CMD");
+        return c == null ? "" : c;
+    }
+
+    /** Everything the chosen printer tells about itself. */
+    @Override
+    public void printerInfo() {
+        if (!printer.chosen()) {
+            say("اختر طابعة أولاً");
+            return;
+        }
+        final Printer p = printer;
+        if (p.connection.equals(Printer.USB)) {
+            UsbManager m = (UsbManager) getSystemService(Context.USB_SERVICE);
+            for (UsbDevice d : m.getDeviceList().values()) {
+                if (!Transports.usbId(d).equals(p.address)) continue;
+                if (!m.hasPermission(d)) {
+                    say("اختر طابعة USB من جديد ووافق على الإذن");
+                    return;
+                }
+                ask("جارٍ قراءة معلومات الطابعة…", () -> Details.usb(m, d, p.language), lines -> showInfo(lines, null));
+                return;
+            }
+            say("طابعة USB غير موصولة");
+        } else if (p.connection.equals(Printer.BT)) {
+            BluetoothManager m = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter a = m == null ? null : m.getAdapter();
+            if (a == null || !a.isEnabled()) {
+                say("شغّل البلوتوث أولاً");
+                return;
+            }
+            try {
+                showInfo(Details.bluetooth(a.getRemoteDevice(p.address), p), null);
+            } catch (SecurityException e) {
+                say("اسمح للتطبيق باستخدام البلوتوث");
+            }
+        } else {
+            ask("جارٍ قراءة معلومات الطابعة…", () -> {
+                try {
+                    Wifi.Printer found = connect(p);
+                    return new android.util.Pair<>(Report.lines(found), Report.everything(found.about));
+                } catch (IOException noIpp) {
+                    return new android.util.Pair<>(ports(p, noIpp.getMessage()), (List<String>) null);
+                }
+            }, r -> showInfo(r.first, r.second));
+        }
+    }
+
+    /** For a network printer that does not answer IPP: what can still be found out. */
+    private List<String> ports(Printer p, String why) throws InterruptedException {
+        List<String> lines = new ArrayList<>();
+        lines.add("العنوان: " + p.address + ":" + p.port);
+        lines.add("⚠ " + why);
+        lines.add("— المنافذ المفتوحة —");
+        int[] ports = {9100, 631, 515, 80};
+        String[] names = {"9100 طباعة خام", "631 ‏IPP", "515 ‏LPD", "80 صفحة الإعدادات"};
+        boolean any = false, raw = false;
+        for (int i = 0; i < ports.length; i++) {
+            if (Wifi.probe(Collections.singletonList(p.address), new int[] {ports[i]}, 1500).isEmpty()) continue;
+            lines.add(names[i]);
+            any = true;
+            raw |= ports[i] == 9100;
+        }
+        if (!any) lines.add("لا شيء. تأكد من العنوان ومن أن الهاتف على نفس الشبكة");
+        if (raw) lines.add("للطباعة عبر 9100: من «إعدادات الطابعة ونوعها» اختر النوع (إيصالات أو ملصقات أو PCL)");
+        return lines;
+    }
+
+    private void showInfo(List<String> lines, List<String> everything) {
+        List<Choice> choices = new ArrayList<>();
+        List<String> all = new ArrayList<>(lines);
+        if (everything != null) {
+            all.addAll(everything);
+            choices.add(new Choice("كل ما ترسله الطابعة", false, true, () -> ui.show("كل الخصائص",
+                    Collections.emptyList(), Collections.singletonList(close("إغلاق")), everything,
+                    Collections.emptyList())));
+        }
+        choices.add(new Choice("مشاركة المعلومات", false, true, () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, String.join("\n", all)), "مشاركة"))));
+        choices.add(close("إغلاق"));
+        ui.show("معلومات الطابعة", Collections.emptyList(), choices, lines, Collections.emptyList());
     }
 
     @Override
@@ -895,7 +993,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             }
             List<String> names = new ArrayList<>();
             for (Printer p : found) names.add(p.name + "\n" + p.address + ":" + p.port);
-            choose("وُجدت في الشبكة", names, i -> use(found.get(i)));
+            choose("وُجدت في الشبكة", names, i -> pick(found.get(i)));
         });
     }
 
@@ -903,7 +1001,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
     public void savedPrinters() {
         List<Choice> choices = new ArrayList<>();
         for (Printer p : Printer.saved(this)) {
-            choices.add(new Choice(p.name + " · " + p.language, false, false, () -> use(p)));
+            choices.add(new Choice(p.name + " · " + p.language, false, false, () -> pick(p)));
         }
         if (printer.chosen()) {
             choices.add(new Choice("حذف الطابعة الحالية من القائمة", false, false, () -> {

@@ -181,6 +181,9 @@ fun PrinterScreen(model: UiModel, backdrop: Backdrop) {
             Label(model.printerName, 19, bold = true)
             Label(model.printerDetail, 14, Dim)
         }
+        LiquidButton({ model.actions.printerInfo() }, backdrop, Modifier.fillMaxWidth(), tint = Accent) {
+            Label("كل معلومات الطابعة", 16, bold = true)
+        }
         Pair {
             Tile(model, backdrop, R.drawable.ic_wifi, "Wi-Fi", "بحث تلقائي", Modifier.weight(1f)) { model.actions.searchWifi() }
             Tile(model, backdrop, R.drawable.ic_ip, "عنوان IP", "إدخال يدوي", Modifier.weight(1f)) { model.actions.addByAddress() }

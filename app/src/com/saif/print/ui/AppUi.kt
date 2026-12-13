@@ -548,12 +548,12 @@ private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Label(sheet.title, 22, bold = true)
-            for (line in sheet.lines) Label(line, 14, Dim)
-            for (bar in sheet.bars) SupplyBar(bar)
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                for (line in sheet.lines) Label(line, 14, Dim)
+                for (bar in sheet.bars) SupplyBar(bar)
                 for (field in sheet.fields) SheetField(field, backdrop)
                 for (choice in sheet.choices) {
                     FlatButton(choice.label, choice.primary, Modifier.fillMaxWidth()) { model.press(sheet, choice) }

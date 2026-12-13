@@ -106,6 +106,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
         printer = Printer.load(this);
         ui = new UiModel(this, options, this);
         showPrinter();
+        learn();
 
         // Web pages are drawn by a view behind the screen; Compose covers it.
         root = new FrameLayout(this);
@@ -766,6 +767,51 @@ public final class MainActivity extends ComponentActivity implements Actions {
         p.save(this);
         if (p.chosen()) p.keep(this, true);
         showPrinter();
+        learn();
+    }
+
+    /** Asks a Wi-Fi printer, away from the screen, how fast it is and whether it turns paper over. */
+    private void learn() {
+        ui.setSpeeds(Collections.emptyList());
+        ui.setPpm(0);
+        ui.setPpmColor(0);
+        ui.setAutoDuplex(printer.language.equals("IPP") ? -1 : 0);
+        if (!printer.chosen() || !printer.connection.equals(Printer.WIFI) || !printer.language.equals("IPP")) return;
+        final Printer p = printer;
+        net.execute(() -> {
+            try {
+                Wifi.Printer a = connect(p);
+                List<Integer> speeds = new ArrayList<>();
+                for (String q : a.about.all("print-quality-supported")) {
+                    try {
+                        speeds.add(Integer.parseInt(q));
+                    } catch (NumberFormatException ignored) { }
+                }
+                Collections.sort(speeds);
+                int black = number(a.first("pages-per-minute")), color = number(a.first("pages-per-minute-color"));
+                List<String> sides = a.about.all("sides-supported");
+                boolean both = sides.contains("two-sided-long-edge") || sides.contains("two-sided-short-edge");
+                Journal.detail("قدرات الطابعة: السرعات " + speeds + " · " + black + " ص/د · ملون " + color
+                        + " · الوجهان " + sides);
+                main.post(() -> {
+                    if (printer != p && !printer.address.equals(p.address)) return;
+                    ui.setSpeeds(speeds);
+                    ui.setPpm(black);
+                    ui.setPpmColor(color);
+                    ui.setAutoDuplex(sides.isEmpty() ? -1 : both ? 1 : 0);
+                });
+            } catch (Exception e) {
+                Journal.detail("تعذرت قراءة قدرات الطابعة: " + e);
+            }
+        });
+    }
+
+    private static int number(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private void choose(String title, List<String> names, java.util.function.IntConsumer picked) {

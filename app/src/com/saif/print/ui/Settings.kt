@@ -158,6 +158,45 @@ private fun Text(model: UiModel, label: String, read: (Job.Options) -> String, s
     }
 }
 
+/** Speed against quality, from what the printer itself offers, with how long the job should take. */
+@Composable
+private fun Speed(model: UiModel, o: Job.Options) {
+    val names = mapOf(3 to "سريعة", 4 to "عادية", 5 to "بطيئة · أجود")
+    // A printer that has not said offers the three.
+    val offered = model.speeds.filter { it in names }.ifEmpty { listOf(3, 4, 5) }
+    val values = listOf(0) + offered
+    Pick("سرعة الطباعة", listOf("تلقائية") + offered.map { names.getValue(it) }, values.indexOf(o.quality).coerceAtLeast(0)) {
+        model.edit { quality = values[it] }
+    }
+    val sheets = run {
+        var faces = model.chosen().size * o.copies
+        if (o.perSheet > 1) faces = (faces + o.perSheet - 1) / o.perSheet
+        faces
+    }
+    val rate = if (o.color == 0 && model.ppmColor > 0) model.ppmColor else model.ppm
+    val text = buildString {
+        if (model.ppm > 0) {
+            append("طابعتك: ${model.ppm} صفحة بالدقيقة")
+            if (model.ppmColor > 0) append("، ${model.ppmColor} ملونة")
+            append(".")
+        } else {
+            append("الطابعة لم تعلن سرعتها.")
+        }
+        if (rate > 0 && sheets > 0) {
+            val factor = when (o.quality) { 3 -> 0.8; 5 -> 1.8; else -> 1.0 } * if (o.duplex) 1.6 else 1.0
+            val seconds = (sheets * 60.0 / rate * factor).toInt().coerceAtLeast(5)
+            append(" هذه المهمة ≈ ")
+            append(if (seconds < 60) "$seconds ثانية" else "${(seconds + 30) / 60} دقيقة")
+            append(" بعد بدء الطباعة.")
+        }
+        when (o.quality) {
+            3 -> append(" السريعة توفر الحبر وتخفف الدقة.")
+            5 -> append(" البطيئة أدق للصور والخطوط الصغيرة.")
+        }
+    }
+    Label(text, 12, Dim)
+}
+
 @Composable
 fun PrintSettings(model: UiModel, backdrop: Backdrop) {
     // What is changed most, always in sight.
@@ -179,12 +218,18 @@ fun PrintSettings(model: UiModel, backdrop: Backdrop) {
         }
         Label(
             when (side) {
-                1 -> "تقلب الصفحة من الحافة الطويلة. إن لم تدعمه الطابعة يطبعه التطبيق يدوياً"
-                2 -> "تقلب الصفحة من الحافة القصيرة، للأوراق العرضية"
+                1, 2 -> when (model.autoDuplex) {
+                    1 -> "✓ طابعتك تقلب الورقة وحدها: صفحة 1 على الوجه وصفحة 2 على الظهر، وهكذا. " +
+                        (if (side == 1) "القلب من الحافة الطويلة، مثل الكتاب." else "القلب من الحافة القصيرة، للأوراق العرضية.") +
+                        " ضع ورقاً عادياً A4 أو A5 أو Letter."
+                    0 -> "طابعتك لا تقلب الورقة وحدها: سيطبع التطبيق الوجه الأول، ثم يطلب منك قلب الورق لطباعة الظهر."
+                    else -> "الطابعة تقلب الورقة وتطبع على ظهرها. إن لم تدعم ذلك يكمل التطبيق يدوياً."
+                }
                 3 -> "تُطبع الأمامية، ثم تقلب الورق وتعيده، فتُطبع الخلفية"
                 else -> "على وجه واحد من الورقة"
             }, 12, Dim
         )
+        Speed(model, o)
         Pick("اللون", listOf("ملون", "رمادي", "أبيض وأسود"), o.color) { model.edit { color = it } }
     }
     Section(model, backdrop, "النسخ والترتيب") { card ->
@@ -214,8 +259,6 @@ fun PrintSettings(model: UiModel, backdrop: Backdrop) {
         Pick("الهوامش", listOf("بدون", "ضيقة", "عادية", "واسعة"), listOf(0, 4, 10, 20).indexOf(o.margin).coerceAtLeast(0)) {
             model.edit { margin = listOf(0, 4, 10, 20)[it] }
         }
-        Pick("جودة الطباعة", listOf("تلقائية", "مسودة", "عادية", "عالية"),
-            if (o.quality == 0) 0 else o.quality - 2) { model.edit { quality = if (it == 0) 0 else it + 2 } }
         val dpis = listOf("", "300x300", "600x600", "1200x1200")
         Pick("الدقة (dpi)", listOf("تلقائية", "300", "600", "1200"), dpis.indexOf(o.resolution).coerceAtLeast(0)) {
             model.edit { resolution = dpis[it] }

@@ -108,6 +108,13 @@ class UiModel(private val context: Context, val options: Job.Options, val action
     var status by mutableStateOf("لم تختر محتوى بعد")
     var printerName by mutableStateOf("")
     var printerDetail by mutableStateOf("")
+    /** What the chosen printer said it can do: its print qualities (3 draft, 4 normal, 5 high). */
+    var speeds by mutableStateOf<List<Int>>(emptyList())
+    /** Pages a minute, black and colour; 0 where the printer does not say. */
+    var ppm by mutableIntStateOf(0)
+    var ppmColor by mutableIntStateOf(0)
+    /** 1: it turns the paper over itself, 0: it cannot, -1: not known. */
+    var autoDuplex by mutableIntStateOf(-1)
     var busy by mutableStateOf(false)
     var range by mutableStateOf("")
     val pages = mutableStateListOf<Bitmap>()

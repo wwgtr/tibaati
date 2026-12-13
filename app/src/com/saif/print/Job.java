@@ -217,7 +217,9 @@ public final class Job {
             int n = 1;
             for (int index : o.pages) {
                 PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(points[0], points[1], n++).create());
-                Bitmap b = sheet(index, points[0] * 3, points[1] * 3, 0);
+                // Drawn finer the slower and better the chosen quality is.
+                int fine = o.quality == 3 ? 2 : o.quality == 5 ? 4 : 3;
+                Bitmap b = sheet(index, points[0] * fine, points[1] * fine, 0);
                 page.getCanvas().drawBitmap(b, null, new RectF(0, 0, points[0], points[1]), new Paint(Paint.FILTER_BITMAP_FLAG));
                 doc.finishPage(page);
             }
@@ -329,6 +331,20 @@ public final class Job {
             List<String> types = cap.all("pwg-raster-document-type-supported");
             color = types.contains("srgb_8") && (o.color == 0 || !types.contains("sgray_8"));
         }
+        // Speed: a draft uses the printer's lowest resolution, best quality its highest.
+        if (o.quality == 3 || o.quality == 5) {
+            List<Integer> all = new ArrayList<>();
+            for (String v : cap.all(urf ? "urf-supported" : "pwg-raster-document-resolution-supported")) {
+                String d = urf ? (v.startsWith("RS") ? v.substring(2) : "") : v.split("x")[0];
+                for (String one : d.split("-")) {
+                    try {
+                        if (!one.isEmpty()) all.add(Integer.parseInt(one));
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+            all.removeIf(d -> d > 600);
+            if (!all.isEmpty()) dpi = o.quality == 3 ? java.util.Collections.min(all) : java.util.Collections.max(all);
+        }
         if (!o.resolution.isEmpty()) {
             int wanted = Integer.parseInt(o.resolution.split("x")[0]);
             if (cap.all(urf ? "urf-supported" : "pwg-raster-document-resolution-supported").toString().contains(String.valueOf(wanted)))
@@ -339,15 +355,24 @@ public final class Job {
         boolean duplex = o.duplex && cap.supports("sides-supported", sides());
         com.saif.print.core.Journal.detail("الرسم: " + dpi + " dpi · " + (color ? "ملون" : "رمادي") + " · وجهان: " + duplex);
         String back = cap.all("pwg-raster-document-sheet-back").toString();
-        boolean turnBack = duplex && !urf && back.contains(o.shortEdge ? "manual-tumble" : "rotated");
+        // How this printer wants the back of a sheet drawn (PWG 5102.4 sheet-back).
+        int turn = 0;
+        if (duplex && !urf) {
+            if (back.contains("manual-tumble") && o.shortEdge) turn = 1;
+            else if (back.contains("rotated") && !o.shortEdge) turn = 1;
+            else if (back.contains("flipped")) turn = o.shortEdge ? 3 : 2;
+        }
+        com.saif.print.core.Journal.detail("الوجه الخلفي: " + back + " → " + new String[] {"كما هو", "مقلوب 180", "معكوس عمودياً", "معكوس أفقياً"}[turn]);
         int[] s = paper(dpi);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DriverlessRaster writer = new DriverlessRaster(bytes, urf, color, duplex, o.shortEdge, dpi, o.pages.size());
         for (int i = 0; i < o.pages.size(); i++) {
             Bitmap b = sheet(o.pages.get(i), s[0], s[1], o.borderless ? 0 : dpi / 6);
-            if (turnBack && i % 2 == 1) {
+            if (turn > 0 && i % 2 == 1) {
                 Matrix m = new Matrix();
-                m.postRotate(180);
+                if (turn == 1) m.postRotate(180);
+                else if (turn == 2) m.postScale(1, -1);
+                else m.postScale(-1, 1);
                 b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, false);
             }
             writer.page(raster(b), media());
@@ -391,6 +416,11 @@ public final class Job {
             String mode = o.color > 0 ? "monochrome" : "color";
             if (cap.supports("print-color-mode-supported", mode)) r.string(0x44, "print-color-mode", mode);
             boolean type = !o.mediaType.isEmpty() && cap.supports("media-type-supported", o.mediaType);
+            if (type && o.duplex && o.mediaType.startsWith("photographic")) {
+                // Printers turn only plain paper over.
+                com.saif.print.core.Journal.detail("ورق الصور لا يُطبع على وجهين: أُرسل بلا نوع ورق");
+                type = false;
+            }
             boolean tray = !o.tray.isEmpty() && cap.supports("media-source-supported", o.tray);
             boolean edge = o.borderless && cap.supports("media-bottom-margin-supported", "0")
                     && cap.supports("media-left-margin-supported", "0");

@@ -31,7 +31,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.catalog.components.LiquidSlider
 import com.kyant.shapes.RoundedRectangle
 import com.saif.print.Job
 import kotlinx.coroutines.Dispatchers
@@ -138,10 +137,10 @@ private fun Amount(label: String, value: Int, range: IntRange, backdrop: Backdro
     val latest = androidx.compose.runtime.rememberUpdatedState(value)
     val latestChange = androidx.compose.runtime.rememberUpdatedState(change)
     val read = remember { { latest.value.toFloat() } }
-    LiquidSlider(
+    AppSlider(
         read,
         { if (it.roundToInt() != latest.value) latestChange.value(it.roundToInt()) },
-        range.first.toFloat()..range.last.toFloat(), 0.01f, backdrop
+        range.first.toFloat()..range.last.toFloat(), backdrop
     )
 }
 
@@ -219,7 +218,7 @@ fun PrintSettings(model: UiModel, backdrop: Backdrop) {
         Text(model, "عنوان أعلى الصفحة", { it.header }) { header = it }
         Flag(model, "ترقيم الأوراق", card, { it.numbers }) { numbers = it }
         Flag(model, "التاريخ والوقت أسفل الصفحة", card, { it.stamp }) { stamp = it }
-        ToggleRow("عدسة مكبرة على المعاينة", model.magnifier, card) { model.magnifier = it }
+        if (LocalLiquid.current) ToggleRow("عدسة مكبرة على المعاينة", model.magnifier, card) { model.magnifier = it }
     }
     Section(model, backdrop, "الطابعة والإعدادات المحفوظة") {
         FlatButton("نوع الورق والأدراج والتدبيس", false, Modifier.fillMaxWidth()) { model.actions.printerOptions() }

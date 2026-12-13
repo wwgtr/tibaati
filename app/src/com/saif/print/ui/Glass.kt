@@ -29,7 +29,6 @@ import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.catalog.components.LiquidToggle
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -86,11 +85,12 @@ fun GlassCard(
     content: @Composable ColumnScope.(Backdrop) -> Unit
 ) {
     val own = rememberLayerBackdrop()
+    val liquid = LocalLiquid.current
     Box(modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .matchParentSize()
-                .drawBackdrop(
+                .then(if (!liquid) Modifier.background(Solid, RoundedRectangle(look.corner.dp)) else Modifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { RoundedRectangle(look.corner.dp) },
                     effects = {
@@ -101,7 +101,7 @@ fun GlassCard(
                     highlight = { Highlight.Plain },
                     exportedBackdrop = own,
                     onDrawSurface = { drawRect(Color(0xFF121212).copy(0.46f)) }
-                )
+                ))
         )
         Column(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -122,9 +122,13 @@ fun GlassTile(
 ) {
     val animationScope = rememberCoroutineScope()
     val interactiveHighlight = remember(animationScope) { InteractiveHighlight(animationScope = animationScope) }
+    val liquid = LocalLiquid.current
     Column(
         modifier
-            .drawBackdrop(
+            .then(if (!liquid) Modifier
+                .clip(RoundedRectangle(look.corner.dp))
+                .background(if (tint != Color.Unspecified) tint else Solid)
+            else Modifier.drawBackdrop(
                 backdrop = backdrop,
                 shape = { RoundedRectangle(look.corner.dp) },
                 effects = {
@@ -148,7 +152,7 @@ fun GlassTile(
                     drawRect(Color.Black.copy(alpha = 0.28f))
                     if (tint != Color.Unspecified) drawRect(tint.copy(alpha = 0.55f))
                 }
-            )
+            ))
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
             .then(interactiveHighlight.modifier)
             .then(interactiveHighlight.gestureModifier)
@@ -166,7 +170,7 @@ fun ToggleRow(label: String, value: Boolean, backdrop: Backdrop, onChange: (Bool
     val selected = remember { { latest.value } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Label(label, 15, modifier = Modifier.weight(1f).padding(end = 12.dp))
-        LiquidToggle(selected, onChange, backdrop)
+        AppToggle(selected, onChange, backdrop)
     }
 }
 

@@ -91,6 +91,7 @@ half4 main(float2 coord) {
 
 @Composable
 fun Droplet(backdrop: Backdrop, onTap: () -> Unit) {
+    val liquid = LocalLiquid.current
     val scope = rememberCoroutineScope()
     val energy = remember { Animatable(0f) }
     var time by remember { mutableFloatStateOf(0f) }
@@ -140,7 +141,7 @@ fun Droplet(backdrop: Backdrop, onTap: () -> Unit) {
                 onClick { onTap(); true }
             }
             .then(
-                if (isRuntimeShaderSupported()) {
+                if (liquid && isRuntimeShaderSupported()) {
                     Modifier.drawPlainBackdrop(
                         backdrop = backdrop,
                         shape = { Rectangle },

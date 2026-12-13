@@ -33,6 +33,7 @@ import com.saif.print.R
 /** Shown once, the first time the app opens. */
 @Composable
 fun WelcomeDialog(backdrop: Backdrop, original: Boolean, onDismiss: () -> Unit, onOpenChannel: () -> Unit) {
+    val liquid = LocalLiquid.current
     Box(
         Modifier
             .fillMaxSize()
@@ -46,7 +47,7 @@ fun WelcomeDialog(backdrop: Backdrop, original: Boolean, onDismiss: () -> Unit, 
     ) {
         Column(
             Modifier
-                .drawBackdrop(
+                .then(if (!liquid) Modifier.background(Solid, RoundedRectangle(44f.dp)) else Modifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { RoundedRectangle(44f.dp) },
                     effects = {
@@ -56,7 +57,7 @@ fun WelcomeDialog(backdrop: Backdrop, original: Boolean, onDismiss: () -> Unit, 
                     },
                     highlight = { Highlight.Plain },
                     onDrawSurface = { drawRect(Color(0xFF121212).copy(0.62f)) }
-                )
+                ))
                 .fillMaxWidth()
                 .padding(26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.ComposeView;
 
 import com.saif.print.core.DeviceId;
 import com.saif.print.core.Escl;
+import com.saif.print.core.Journal;
 import com.saif.print.core.Report;
 import com.saif.print.core.Office;
 import com.saif.print.core.Plan;
@@ -73,7 +74,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
     private UiModel ui;
     private Printer printer;
     private Pages pages;
-    private int generation, drawing;
+    private int generation;
+    private volatile int drawing;
     private final ExecutorService net = Executors.newCachedThreadPool();
     private final Runnable redraw = this::showPreview;
 
@@ -96,6 +98,8 @@ public final class MainActivity extends ComponentActivity implements Actions {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         EdgeToEdge.enable(this);
+        Journal.open(getFilesDir());
+        record(getApplicationContext());
         printer = Printer.load(this);
         ui = new UiModel(this, options, this);
         showPrinter();
@@ -111,6 +115,20 @@ public final class MainActivity extends ComponentActivity implements Actions {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbAnswer, f, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbAnswer, f);
         if (saved == null) received(getIntent());
+    }
+
+    private static boolean recording;
+
+    /** A crash is written down before the app closes. */
+    private static void record(Context c) {
+        if (recording) return;
+        recording = true;
+        Journal.note("فُتح التطبيق · أندرويد " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL);
+        final Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+            Journal.failed("توقف التطبيق", e);
+            if (system != null) system.uncaughtException(thread, e);
+        });
     }
 
     @Override
@@ -180,6 +198,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
                     if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).toLowerCase();
                 }
                 if (type == null) type = "";
+                Journal.note("فتح ملف: " + name + " (" + type + ")");
                 File f = File.createTempFile("input", ".bin", getCacheDir());
                 Pages.copy(this, uri, f);
                 if (type.equals("application/pdf") || name.endsWith(".pdf")) {
@@ -234,6 +253,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             }
 
             @Override public void failed(String why) {
+                Journal.failed(why, null);
                 ui.setStatus(why);
             }
         });
@@ -335,6 +355,10 @@ public final class MainActivity extends ComponentActivity implements Actions {
             pages = p;
             if (old != null) worker.execute(old::close);
             options.rotate = 0;
+            // Another document: the old pictures are not shown while it is drawn.
+            drawing++;
+            ui.getPages().clear();
+            Journal.done("جُهز المحتوى: " + p.count() + " صفحة");
             ui.content(p.count());
             ui.setTab(PREVIEW);
             showPreview();
@@ -373,15 +397,16 @@ public final class MainActivity extends ComponentActivity implements Actions {
     @Override
     public void refresh() {
         main.removeCallbacks(redraw);
-        main.postDelayed(redraw, 350);
+        main.postDelayed(redraw, 200);
     }
 
     private void showPreview() {
         if (pages == null) return;
-        ui.getPages().clear();
         final Job.Options job = options.copy();
         final Pages shown = prepare(job, true);
         if (shown == null) {
+            drawing++;
+            ui.getPages().clear();
             ui.setStatus("لم تحدد أي صفحة للطباعة");
             return;
         }
@@ -389,11 +414,19 @@ public final class MainActivity extends ComponentActivity implements Actions {
         ui.setStatus("الصفحات المحددة: " + ui.chosen().size() + " · أوجه الورق: " + sheets.size());
         final int mine = ++drawing;
         worker.execute(() -> {
-            for (int i = 0; i < Math.min(sheets.size(), 6); i++) {
+            final int count = Math.min(sheets.size(), 6);
+            // A newer change stops this drawing: each new picture takes the old one's place.
+            for (int i = 0; i < count && mine == drawing; i++) {
                 try {
                     Bitmap picture = shown.page(sheets.get(i), 700);
+                    final int at = i;
                     main.post(() -> {
-                        if (mine == drawing) ui.getPages().add(picture);
+                        if (mine != drawing) return;
+                        if (at < ui.getPages().size()) ui.getPages().set(at, picture);
+                        else ui.getPages().add(picture);
+                        if (at == count - 1) {
+                            while (ui.getPages().size() > count) ui.getPages().remove(ui.getPages().size() - 1);
+                        }
                     });
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     fail(e);
@@ -459,9 +492,13 @@ public final class MainActivity extends ComponentActivity implements Actions {
         }
         setBusy(true);
         ui.setStatus("جارٍ الإرسال إلى الطابعة…");
+        final String what = printer.name + " · " + printer.connection + " · " + printer.language
+                + " · أوجه: " + o.pages.size() + " · نسخ: " + o.copies;
+        Journal.note("بدء الطباعة: " + what);
         worker.execute(() -> {
             try {
                 job.print();
+                Journal.done("أُرسلت للطابعة: " + what);
                 main.post(() -> {
                     ui.setStatus("أُرسلت المهمة إلى الطابعة");
                     setBusy(false);
@@ -496,6 +533,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
             try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IOException("تعذر الحفظ");
                 job.writePdf(out);
+                Journal.done("حُفظ ملف PDF");
                 main.post(() -> say("حُفظ ملف PDF"));
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 fail(e);
@@ -518,6 +556,7 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     private void use(Printer p) {
         printer = p;
+        Journal.note("الطابعة: " + p.name + " · " + p.connection + " · " + p.address + " · " + p.language);
         p.save(this);
         if (p.chosen()) p.keep(this, true);
         showPrinter();
@@ -759,10 +798,12 @@ public final class MainActivity extends ComponentActivity implements Actions {
         net.execute(() -> {
             try {
                 T answer = work.run();
+                Journal.done(waiting);
                 main.post(() -> {
                     if (!isDestroyed()) then.accept(answer);
                 });
             } catch (Exception e) {
+                Journal.failed(waiting, e);
                 String why = e instanceof java.net.SocketTimeoutException || e instanceof java.net.ConnectException
                         ? "الطابعة لا تستجيب. تأكد أنها على نفس شبكة Wi-Fi" : String.valueOf(e.getMessage());
                 main.post(() -> say(why));
@@ -1175,10 +1216,27 @@ public final class MainActivity extends ComponentActivity implements Actions {
 
     private void fail(Throwable e) {
         String why = e instanceof OutOfMemoryError ? "المستند كبير على ذاكرة الهاتف" : String.valueOf(e.getMessage());
+        Journal.failed(why, e);
         main.post(() -> {
             ui.setStatus("خطأ: " + why);
             say("خطأ: " + why);
         });
+    }
+
+    @Override
+    public void journal() {
+        List<String> entries = Journal.last(150);
+        List<Choice> choices = new ArrayList<>();
+        choices.add(new Choice("مشاركة السجل", true, true, () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, String.join("\n", Journal.last(150))), "مشاركة السجل"))));
+        choices.add(new Choice("مسح السجل", false, false, () -> {
+            Journal.clear();
+            say("مُسح السجل");
+        }));
+        choices.add(close("إغلاق"));
+        ui.show("سجل العمليات", Collections.emptyList(), choices,
+                entries.isEmpty() ? Collections.singletonList("السجل فارغ") : entries, Collections.emptyList());
     }
 
     private void say(String s) {

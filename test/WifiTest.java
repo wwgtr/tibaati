@@ -128,6 +128,16 @@ public class WifiTest {
         check(back.all("sides").equals(List.of("one-sided")) && back.all("media-col").contains("photographic")
                 && back.all("media-col").contains("29700"), "media-col");
 
+        File dir = java.nio.file.Files.createTempDirectory("journal").toFile();
+        Journal.open(dir);
+        Journal.done("one");
+        Journal.failed("two", new IOException("why"));
+        List<String> log = Journal.last(10);
+        check(log.size() == 2 && log.get(0).contains("❌ two") && log.get(0).contains("why") && log.get(1).contains("✅ one"),
+                "journal");
+        Journal.clear();
+        check(Journal.last(10).isEmpty(), "journal cleared");
+
         s.stop(0);
         System.out.println("wifi passed " + passed);
         System.exit(0);

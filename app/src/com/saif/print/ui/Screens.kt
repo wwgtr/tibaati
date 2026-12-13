@@ -5,7 +5,14 @@ package com.saif.print.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable2D
@@ -16,7 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,8 +62,6 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.catalog.components.LiquidButton
-import com.kyant.backdrop.catalog.components.LiquidSlider
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -120,7 +124,7 @@ fun ContentScreen(model: UiModel, backdrop: Backdrop) {
         Box(Modifier.fillMaxWidth().zIndex(1f), contentAlignment = Alignment.Center) {
             Droplet(backdrop) { model.actions.quick() }
         }
-        LiquidButton({ model.tab = 2 }, backdrop, Modifier.fillMaxWidth(), surfaceColor = Color.Black.copy(0.3f)) {
+        AppButton({ model.tab = 2 }, backdrop, Modifier.fillMaxWidth(), surfaceColor = Color.Black.copy(0.3f)) {
             Label("🖨  " + model.printerName, 15)
         }
         Pair {
@@ -138,23 +142,52 @@ fun ContentScreen(model: UiModel, backdrop: Backdrop) {
     }
 }
 
+/** The preview stays at the top; only the settings under it scroll. */
 @Composable
 fun PreviewScreen(model: UiModel, backdrop: Backdrop, content: LayerBackdrop) {
-    // Recorded so that the magnifier and the page counter can bend the pages under them.
-    Box(Modifier.fillMaxSize().layerBackdrop(content)) {
-        Page(230) {
-            Heading("المعاينة", model.status, backdrop, model.look)
-            PageStrip(model, backdrop)
-            if (model.pages.isNotEmpty()) Label("هكذا ستخرج الورقة", 15, bold = true)
-            for (page in model.pages) {
-                val image = remember(page) { page.asImageBitmap() }
-                Image(
-                    image, null,
-                    Modifier.fillMaxWidth().aspectRatio(page.width / page.height.toFloat().coerceAtLeast(1f)),
-                    contentScale = ContentScale.Fit
-                )
+    // Recorded so that the magnifier can bend what is under it.
+    BoxWithConstraints(Modifier.fillMaxSize().layerBackdrop(content)) {
+        val tall = maxHeight * 0.36f
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                // Room for the print buttons and the tabs.
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 150.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PinnedPreview(model, backdrop, tall)
+            Column(
+                Modifier.weight(1f).fillMaxWidth().clipToBounds().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PageStrip(model, backdrop)
+                PrintSettings(model, backdrop)
             }
-            PrintSettings(model, backdrop)
+        }
+    }
+}
+
+@Composable
+private fun PinnedPreview(model: UiModel, backdrop: Backdrop, height: Dp) {
+    val pager = rememberPagerState { model.pages.size }
+    GlassCard(backdrop, model.look) {
+        Label(model.status, 13, Dim)
+        Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
+            if (model.pages.isEmpty()) {
+                Label("هنا تظهر الورقة كما ستخرج", 14, Dim)
+            } else {
+                HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 12.dp) { index ->
+                    val page = model.pages.getOrNull(index) ?: return@HorizontalPager
+                    // A changed setting fades into the new drawing where it stands.
+                    Crossfade(page, animationSpec = tween(220), label = "page") { shown ->
+                        val image = remember(shown) { shown.asImageBitmap() }
+                        Image(image, "صفحة ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
+                }
+            }
+        }
+        if (model.pages.size > 1) {
+            Label("ورقة ${pager.currentPage + 1} من ${model.pages.size} · اسحب للتقليب", 12, Dim,
+                Modifier.fillMaxWidth(), center = true)
         }
     }
 }
@@ -169,6 +202,8 @@ fun AboutScreen(model: UiModel, backdrop: Backdrop) {
             Tile(model, backdrop, R.drawable.ic_share, "شارك التطبيق", "مع من يحتاجه", Modifier.weight(1f)) { model.actions.shareApp() }
             Tile(model, backdrop, R.drawable.ic_about, "الإصدار", model.appVersion, Modifier.weight(1f)) { }
         }
+        Tile(model, backdrop, R.drawable.ic_file, "سجل العمليات", "يُحفظ تلقائياً: الناجح والفاشل",
+            Modifier.fillMaxWidth()) { model.actions.journal() }
     }
 }
 
@@ -181,7 +216,7 @@ fun PrinterScreen(model: UiModel, backdrop: Backdrop) {
             Label(model.printerName, 19, bold = true)
             Label(model.printerDetail, 14, Dim)
         }
-        LiquidButton({ model.actions.printerInfo() }, backdrop, Modifier.fillMaxWidth(), tint = Accent) {
+        AppButton({ model.actions.printerInfo() }, backdrop, Modifier.fillMaxWidth(), tint = Accent) {
             Label("كل معلومات الطابعة", 16, bold = true)
         }
         Pair {
@@ -208,7 +243,7 @@ fun PrinterScreen(model: UiModel, backdrop: Backdrop) {
             Tile(model, backdrop, R.drawable.ic_receipt, "طابعاتي", "المحفوظة", Modifier.weight(1f)) { model.actions.savedPrinters() }
             Tile(model, backdrop, R.drawable.ic_text, "صفحة اختبار", "ألوان وخطوط", Modifier.weight(1f)) { model.actions.testPage() }
         }
-        LiquidButton({ model.actions.settings() }, backdrop, Modifier.fillMaxWidth(), tint = Color(0xFFFF8D28)) {
+        AppButton({ model.actions.settings() }, backdrop, Modifier.fillMaxWidth(), tint = Color(0xFFFF8D28)) {
             Label("إعدادات الطابعة ونوعها", 16)
         }
     }
@@ -227,6 +262,11 @@ fun GlassScreen(model: UiModel, backdrop: Backdrop) {
     }
     Page(130) {
         Heading("الزجاج", "اسحب الشكل وكبّره بإصبعين، وغيّر شكل الزجاج", backdrop, look)
+        GlassCard(backdrop, look) { card ->
+            ToggleRow("الزجاج السائل", look.liquid, card) { look.liquid = it; look.save() }
+            if (!look.liquid) Label("متوقف: واجهة عادية أخف وأسرع", 13, Dim)
+        }
+        if (look.liquid) {
         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
@@ -283,6 +323,7 @@ fun GlassScreen(model: UiModel, backdrop: Backdrop) {
                 rotation = 0f
             }
         }
+        }
         GlassCard(backdrop, look) {
             Label("الخلفية", 16, bold = true)
             FlatButton("اختر صورة من المعرض", false, Modifier.fillMaxWidth()) {
@@ -301,7 +342,7 @@ fun GlassScreen(model: UiModel, backdrop: Backdrop) {
 private fun LookSlider(label: String, value: () -> Float, change: (Float) -> Unit, max: Float, backdrop: Backdrop) {
     Label(label, 14, Dim)
     val stable = remember { value }
-    LiquidSlider(stable, change, 0f..max, 0.01f, backdrop)
+    AppSlider(stable, change, 0f..max, backdrop)
 }
 
 @Composable

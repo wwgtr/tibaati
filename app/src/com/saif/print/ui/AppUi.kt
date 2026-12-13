@@ -82,8 +82,6 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import com.kyant.backdrop.catalog.components.LiquidButton
-import com.kyant.backdrop.catalog.components.LiquidSlider
 import com.kyant.backdrop.catalog.utils.rememberUISensor
 import com.kyant.backdrop.catalog.utils.scale
 import com.kyant.backdrop.drawBackdrop
@@ -107,7 +105,10 @@ import kotlin.math.sign
 /** The Java activity's way into Compose. */
 fun showApp(activity: ComponentActivity, host: androidx.compose.ui.platform.ComposeView, model: UiModel) {
     host.setContent {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { App(model) }
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Rtl,
+            LocalLiquid provides model.look.liquid
+        ) { App(model) }
     }
 }
 
@@ -118,6 +119,8 @@ private fun App(model: UiModel) {
     val pages = rememberLayerBackdrop()
     // What the floating glass bends: the wallpaper with the screen on it.
     val all = rememberCombinedBackdrop(wall, screens)
+
+    val liquid = LocalLiquid.current
 
     BackHandler(model.sheets.isNotEmpty() || model.viewer >= 0 || model.controlCenter || model.tab != 0) {
         when {
@@ -133,7 +136,7 @@ private fun App(model: UiModel) {
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (model.controlCenter) renderEffect = BlurEffect(4.dp.toPx(), 4.dp.toPx())
+                    if (model.controlCenter && liquid) renderEffect = BlurEffect(4.dp.toPx(), 4.dp.toPx())
                 }
         ) {
             Box(Modifier.fillMaxSize().layerBackdrop(wall)) {
@@ -152,13 +155,9 @@ private fun App(model: UiModel) {
             }
         }
 
-        ProgressiveBlur(all)
+        if (liquid) ProgressiveBlur(all)
 
-        if (model.tab == 1) {
-            val overPages = rememberCombinedBackdrop(wall, pages)
-            if (model.pages.isNotEmpty()) PageBadge(model, overPages)
-            if (model.magnifier) Magnifier(wall, pages)
-        }
+        if (model.tab == 1 && model.magnifier && liquid) Magnifier(wall, pages)
 
         Column(
             Modifier
@@ -169,18 +168,18 @@ private fun App(model: UiModel) {
         ) {
             if (model.tab == 1) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LiquidButton(
+                    AppButton(
                         { if (!model.busy) model.actions.print(false) }, all,
                         Modifier.weight(1f).graphicsLayer { alpha = if (model.busy) 0.5f else 1f },
                         tint = Accent
                     ) { Label(if (model.busy) "جارٍ الإرسال…" else "طباعة", 18, bold = true) }
-                    LiquidButton(
+                    AppButton(
                         { if (!model.busy) model.actions.print(true) }, all,
                         surfaceColor = Color.Black.copy(0.3f)
                     ) { Label("أندرويد", 15) }
                 }
             }
-            Tabs(model, all)
+            if (liquid) Tabs(model, all) else FlatTabs(model)
         }
 
         if (model.controlCenter) ControlCenter(model, all)
@@ -200,12 +199,34 @@ private fun Tabs(model: UiModel, backdrop: Backdrop) {
         tabsCount = 5,
         modifier = Modifier.fillMaxWidth()
     ) {
-        val names = listOf("المحتوى", "المعاينة", "الطابعة", "الزجاج", "عن التطبيق")
-        val icons = listOf(R.drawable.ic_file, R.drawable.ic_eye, R.drawable.ic_printer, R.drawable.ic_text, R.drawable.ic_about)
         repeat(5) { index ->
             LiquidBottomTab({ model.tab = index }) {
-                Image(painterResource(icons[index]), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(White))
-                Label(names[index], 12)
+                Image(painterResource(TabIcons[index]), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(White))
+                Label(TabNames[index], 12)
+            }
+        }
+    }
+}
+
+private val TabNames = listOf("المحتوى", "المعاينة", "الطابعة", "الزجاج", "عن التطبيق")
+private val TabIcons =
+    listOf(R.drawable.ic_file, R.drawable.ic_eye, R.drawable.ic_printer, R.drawable.ic_text, R.drawable.ic_about)
+
+@Composable
+private fun FlatTabs(model: UiModel) {
+    Row(Modifier.fillMaxWidth().background(Solid, Capsule()).padding(4.dp)) {
+        repeat(5) { index ->
+            Column(
+                Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .background(if (model.tab == index) Color.White.copy(0.14f) else Color.Transparent, Capsule())
+                    .clickable(interactionSource = null, indication = null) { model.tab = index },
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(painterResource(TabIcons[index]), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(White))
+                Label(TabNames[index], 12)
             }
         }
     }
@@ -248,85 +269,6 @@ half4 main(float2 coord) {
             .fillMaxWidth()
             .height(top + 16.dp)
     )
-}
-
-/** The page count, on glass that reads the light behind it; it can be moved, pinched and turned. */
-@Composable
-private fun PageBadge(model: UiModel, backdrop: Backdrop) {
-    val layer = rememberGraphicsLayer()
-    val luminanceAnimation = remember { Animatable(0f) }
-    val contentColorAnimation = remember { ColorAnimatable(Color.White) }
-    LaunchedEffect(layer) {
-        val buffer = IntArray(25)
-        while (isActive) {
-            val imageBitmap = layer.toImageBitmap()
-            val thumbnail = imageBitmap.scale(5, 5)
-            thumbnail.readPixels(buffer)
-            val averageLuminance =
-                buffer.sumOf { argb ->
-                    val r = (argb shr 16 and 0xFF) / 255f
-                    val g = (argb shr 8 and 0xFF) / 255f
-                    val b = (argb and 0xFF) / 255f
-                    0.2126 * r + 0.7152 * g + 0.0722 * b
-                } / buffer.size
-            launch {
-                contentColorAnimation.animateTo(if (averageLuminance > 0.5f) Color.Black else Color.White, tween(1000))
-            }
-            luminanceAnimation.animateTo(averageLuminance.toFloat(), tween(1000))
-        }
-    }
-
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var zoom by remember { mutableStateOf(1f) }
-    var rotation by remember { mutableStateOf(0f) }
-
-    Box(Modifier.statusBarsPadding().padding(20.dp).fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
-        Box(
-            Modifier
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(24f.dp) },
-                    effects = {
-                        val l = (luminanceAnimation.value * 2f - 1f).let { sign(it) * it * it }
-                        colorControls(
-                            brightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l),
-                            contrast = if (l > 0f) lerp(1f, 0f, l) else 1f,
-                            saturation = 1.5f
-                        )
-                        blur(if (l > 0f) lerp(8f.dp.toPx(), 16f.dp.toPx(), l) else lerp(8f.dp.toPx(), 2f.dp.toPx(), -l))
-                        lens(24f.dp.toPx(), size.minDimension / 2f, depthEffect = true)
-                    },
-                    highlight = { Highlight.Plain },
-                    layerBlock = {
-                        translationX = offset.x
-                        translationY = offset.y
-                        scaleX = zoom
-                        scaleY = zoom
-                        rotationZ = rotation
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    },
-                    onDrawBackdrop = { drawBackdrop ->
-                        drawBackdrop()
-                        layer.record { drawBackdrop() }
-                    }
-                )
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, gestureZoom, gestureRotate ->
-                        offset += pan * zoom
-                        zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.5f)
-                        rotation += gestureRotate
-                    }
-                }
-                .size(76.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            BasicText(
-                "${model.pages.size}\nصفحة",
-                style = TextStyle(Color.Unspecified, 15.sp, fontFamily = AppFont, textAlign = TextAlign.Center),
-                color = { contentColorAnimation.value }
-            )
-        }
-    }
 }
 
 @Composable
@@ -381,6 +323,7 @@ private fun ControlCenter(model: UiModel, backdrop: Backdrop) {
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f, spring(0.5f, 300f, 0.001f)) }
 
+    val liquid = LocalLiquid.current
     val uiSensor = rememberUISensor()
     val o = model.current()
     val items: List<Triple<String, Boolean, () -> Unit>> = listOf(
@@ -418,7 +361,8 @@ private fun ControlCenter(model: UiModel, backdrop: Backdrop) {
                     for ((name, on, press) in row) {
                         Box(
                             Modifier
-                                .drawBackdrop(
+                                .then(if (!liquid) Modifier.background(if (on) Accent else Solid, RoundedRectangle(42.dp))
+                                else Modifier.drawBackdrop(
                                     backdrop = backdrop,
                                     shape = { RoundedRectangle(42.dp) },
                                     effects = {
@@ -436,7 +380,7 @@ private fun ControlCenter(model: UiModel, backdrop: Backdrop) {
                                         alpha = EaseIn.transform(progress.fastCoerceIn(0f, 1f))
                                     },
                                     onDrawSurface = { drawRect(if (on) Accent else Color.White.copy(0.2f)) }
-                                )
+                                ))
                                 .clickable(interactionSource = null, indication = null, onClick = press)
                                 .size(84.dp),
                             contentAlignment = Alignment.Center
@@ -517,6 +461,7 @@ private fun Viewer(model: UiModel) {
 
 @Composable
 private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
+    val liquid = LocalLiquid.current
     Box(
         Modifier
             .fillMaxSize()
@@ -530,7 +475,7 @@ private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
         Column(
             Modifier
                 .padding(16.dp)
-                .drawBackdrop(
+                .then(if (!liquid) Modifier.background(Solid, RoundedRectangle(44f.dp)) else Modifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { RoundedRectangle(44f.dp) },
                     effects = {
@@ -540,7 +485,7 @@ private fun SheetDialog(model: UiModel, sheet: Sheet, backdrop: Backdrop) {
                     },
                     highlight = { Highlight.Plain },
                     onDrawSurface = { drawRect(Color(0xFF121212).copy(0.62f)) }
-                )
+                ))
                 // Taps inside the panel stay inside it.
                 .clickable(interactionSource = null, indication = null) {}
                 .fillMaxWidth()
@@ -582,9 +527,9 @@ private fun SheetField(field: Field, backdrop: Backdrop) {
     if (field.kind == Field.SLIDER) {
         Label(field.label + ": " + field.text, 14, Dim)
         val value = remember(field) { { field.text.toFloatOrNull() ?: field.min.toFloat() } }
-        LiquidSlider(
+        AppSlider(
             value, { field.text = it.roundToInt().toString() },
-            field.min.toFloat()..field.max.toFloat(), 0.01f, backdrop
+            field.min.toFloat()..field.max.toFloat(), backdrop
         )
         return
     }

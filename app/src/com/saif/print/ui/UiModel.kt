@@ -49,6 +49,7 @@ interface Actions {
     fun openChannel()
     fun shareApp()
     fun quick()
+    fun journal()
 }
 
 class Field(val label: String, value: String, val kind: Int, val min: Int, val max: Int) {
@@ -85,10 +86,12 @@ class Look(context: Context) {
     var height by mutableFloatStateOf(prefs.getFloat("height", 12f))
     var amount by mutableFloatStateOf(prefs.getFloat("amount", 24f))
     var aberration by mutableStateOf(prefs.getBoolean("aberration", false))
+    var liquid by mutableStateOf(prefs.getBoolean("liquid", true))
 
     fun save() {
         prefs.edit().putFloat("corner", corner).putFloat("blur", blur).putFloat("height", height)
-            .putFloat("amount", amount).putBoolean("aberration", aberration).apply()
+            .putFloat("amount", amount).putBoolean("aberration", aberration)
+            .putBoolean("liquid", liquid).apply()
     }
 
     fun reset() {

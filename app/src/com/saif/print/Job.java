@@ -335,9 +335,9 @@ public final class Job {
                 dpi = wanted;
         }
         if (dpi == 0) dpi = 300;
-        com.saif.print.core.Journal.detail("الرسم: " + dpi + " dpi · " + (color ? "ملون" : "رمادي") + " · وجهان: " + duplex);
         if (dpi > 600) dpi = 600;
         boolean duplex = o.duplex && cap.supports("sides-supported", sides());
+        com.saif.print.core.Journal.detail("الرسم: " + dpi + " dpi · " + (color ? "ملون" : "رمادي") + " · وجهان: " + duplex);
         String back = cap.all("pwg-raster-document-sheet-back").toString();
         boolean turnBack = duplex && !urf && back.contains(o.shortEdge ? "manual-tumble" : "rotated");
         int[] s = paper(dpi);
@@ -385,7 +385,7 @@ public final class Job {
                     if (!spans.isEmpty() && spans.get(spans.size() - 1)[1] == page) spans.get(spans.size() - 1)[1] = page + 1;
                     else spans.add(new int[] {page + 1, page + 1});
                 }
-                for (int i = 0; i < spans.size(); i++) r.range(i == 0 ? "page-ranges" : "", spans.get(i)[0], spans.get(i)[1]);
+                for (int k = 0; k < spans.size(); k++) r.range(k == 0 ? "page-ranges" : "", spans.get(k)[0], spans.get(k)[1]);
             }
             if (o.duplex && cap.supports("sides-supported", sides())) r.string(0x44, "sides", sides());
             String mode = o.color > 0 ? "monochrome" : "color";

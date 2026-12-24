@@ -13,6 +13,9 @@
         android:supportsRtl="true"
         android:largeHeap="true"
         android:usesCleartextTraffic="true">
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-8840548650919051~4405218511" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

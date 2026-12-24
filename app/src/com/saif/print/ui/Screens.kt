@@ -208,6 +208,7 @@ fun AboutScreen(model: UiModel, backdrop: Backdrop) {
         }
         Tile(model, backdrop, R.drawable.ic_file, "سجل العمليات", "يُحفظ تلقائياً: الناجح والفاشل",
             Modifier.fillMaxWidth()) { model.actions.journal() }
+        AdBanner()
     }
 }
 

@@ -58,4 +58,6 @@ dependencies {
     implementation 'org.jetbrains.compose.ui:ui:1.13.0'
     implementation 'org.jetbrains.compose.ui:ui-graphics:1.13.0'
     implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'com.google.android.gms:play-services-ads:25.3.0'
+    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
 }
